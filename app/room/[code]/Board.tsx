@@ -6,10 +6,31 @@ import type { GameView, LogEntry, Ship, Snap } from "../../../src/game/types";
 
 export const CELL = 48;
 const PAD = 22;
-const x0 = (c: number) => PAD + c * CELL;
-const y0 = (r: number) => PAD + r * CELL;
-const cx = (q: Sq) => x0(colOf(q)) + CELL / 2;
-const cy = (q: Sq) => y0(rowOf(q)) + CELL / 2;
+/**
+ * Screen geometry. Normally rows run down and columns across; "transposed" (portrait phones) swaps them so the
+ * 12 rows share the narrow width and each square gets bigger.
+ */
+export interface Geo {
+  t: boolean;
+  W: number;
+  H: number;
+  /** Top-left corner of a square. */
+  sx: (q: Sq) => number;
+  sy: (q: Sq) => number;
+  cx: (q: Sq) => number;
+  cy: (q: Sq) => number;
+}
+export function geo(t: boolean): Geo {
+  const sx = (q: Sq) => PAD + (t ? rowOf(q) : colOf(q)) * CELL;
+  const sy = (q: Sq) => PAD + (t ? colOf(q) : rowOf(q)) * CELL;
+  return {
+    t, sx, sy,
+    W: PAD + (t ? ROWS : COLS) * CELL + 4,
+    H: PAD + (t ? COLS : ROWS) * CELL + 4,
+    cx: (q) => sx(q) + CELL / 2,
+    cy: (q) => sy(q) + CELL / 2,
+  };
+}
 
 export type Mark = "move" | "place" | "pick" | "target" | "storm";
 const MARK_FILL: Record<Mark, string> = {
@@ -27,8 +48,9 @@ const hash = (q: number, k: number) => {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 };
 
-export default function Board({ v, d, selected, marks, glowIslands, pickedIslands, glowShips, current, sailing, onCell }: {
+export default function Board({ v, d, selected, marks, glowIslands, pickedIslands, glowShips, current, sailing, onCell, transposed = false }: {
   v: GameView;
+  transposed?: boolean;
   d: Snap;
   selected: number | null;
   marks: Map<Sq, Mark>;
@@ -41,10 +63,11 @@ export default function Board({ v, d, selected, marks, glowIslands, pickedIsland
   onCell: (sq: Sq) => void;
 }) {
   const b = boardFor(v.mapId);
-  const W = PAD + COLS * CELL + 4, H = PAD + ROWS * CELL + 4;
+  const g = geo(transposed);
+  const { W, H } = g;
+  const across = transposed ? ROWS : COLS, down = transposed ? COLS : ROWS;
   const cells = Array.from({ length: ROWS * COLS }, (_, i) => i);
   const fx = current?.fx;
-  const stormR = rowOf(d.storm), stormC = colOf(d.storm);
   return (
     <svg className="board-svg" viewBox={`0 0 ${W} ${H}`}>
       <defs>
@@ -71,26 +94,26 @@ export default function Board({ v, d, selected, marks, glowIslands, pickedIsland
           <stop offset="0.7" stopColor="#3a3168" stopOpacity="0.55" />
           <stop offset="1" stopColor="#4a4080" stopOpacity="0.25" />
         </radialGradient>
-        <clipPath id="sea"><rect x={PAD} y={PAD} width={COLS * CELL} height={ROWS * CELL} rx={10} /></clipPath>
+        <clipPath id="sea"><rect x={PAD} y={PAD} width={across * CELL} height={down * CELL} rx={10} /></clipPath>
       </defs>
       <g clipPath="url(#sea)">
-        <rect x={PAD} y={PAD} width={COLS * CELL} height={ROWS * CELL} fill="url(#ocean)" />
-        <g className="waves"><rect x={PAD - 48} y={PAD} width={COLS * CELL + 96} height={ROWS * CELL} fill="url(#waves)" /></g>
-        {Array.from({ length: COLS - 1 }, (_, c) => <line key={`c${c}`} x1={x0(c + 1)} y1={PAD} x2={x0(c + 1)} y2={PAD + ROWS * CELL} stroke="rgba(255,255,255,0.06)" strokeDasharray="2 4" />)}
-        {Array.from({ length: ROWS - 1 }, (_, r) => <line key={`r${r}`} x1={PAD} y1={y0(r + 1)} x2={PAD + COLS * CELL} y2={y0(r + 1)} stroke="rgba(255,255,255,0.06)" strokeDasharray="2 4" />)}
-        <Land b={b} />
+        <rect x={PAD} y={PAD} width={across * CELL} height={down * CELL} fill="url(#ocean)" />
+        <g className="waves"><rect x={PAD - 48} y={PAD} width={across * CELL + 96} height={down * CELL} fill="url(#waves)" /></g>
+        {Array.from({ length: across - 1 }, (_, c) => <line key={`c${c}`} x1={PAD + (c + 1) * CELL} y1={PAD} x2={PAD + (c + 1) * CELL} y2={PAD + down * CELL} stroke="rgba(255,255,255,0.06)" strokeDasharray="2 4" />)}
+        {Array.from({ length: down - 1 }, (_, r) => <line key={`r${r}`} x1={PAD} y1={PAD + (r + 1) * CELL} x2={PAD + across * CELL} y2={PAD + (r + 1) * CELL} stroke="rgba(255,255,255,0.06)" strokeDasharray="2 4" />)}
+        <Land b={b} g={g} />
         {/* owned ports get a colored ring */}
         {cells.filter((q) => b.kind[q] === "port").map((q) => {
           const owner = d.owners[b.islandAt[q]!];
-          return owner != null ? <circle key={`o${q}`} cx={cx(q)} cy={cy(q)} r={CELL * 0.4} fill="none" stroke={v.players[owner].color} strokeWidth={2.5} strokeDasharray="5 3" opacity={0.9} /> : null;
+          return owner != null ? <circle key={`o${q}`} cx={g.cx(q)} cy={g.cy(q)} r={CELL * 0.4} fill="none" stroke={v.players[owner].color} strokeWidth={2.5} strokeDasharray="5 3" opacity={0.9} /> : null;
         })}
-        <Badges b={b} v={v} d={d} glowIslands={glowIslands} pickedIslands={pickedIslands} flagFx={fx?.flag} />
+        <Badges g={g} b={b} v={v} d={d} glowIslands={glowIslands} pickedIslands={pickedIslands} flagFx={fx?.flag} />
         {/* dig sites */}
         {d.digs.map((q, i) => {
           const dup = d.digs.filter((x) => x === q).length > 1;
           const ox = dup ? (i % 2 ? 6 : -6) : 0;
           return (
-            <g key={`d${i}`} className="dig" style={{ transform: `translate(${cx(q) + ox}px, ${cy(q)}px)` }}>
+            <g key={`d${i}`} className="dig" style={{ transform: `translate(${g.cx(q) + ox}px, ${g.cy(q)}px)` }}>
               <g filter="url(#shadow)" strokeLinecap="round">
                 <path d="M-9 -8 Q0 1 9 9" stroke="#c4271b" strokeWidth={5} fill="none" />
                 <path d="M9 -9 Q1 -1 -9 9" stroke="#d63a2c" strokeWidth={5} fill="none" />
@@ -99,10 +122,10 @@ export default function Board({ v, d, selected, marks, glowIslands, pickedIsland
           );
         })}
         {[...marks].map(([q, m]) => (
-          <rect key={`m${q}`} className="mark" x={x0(colOf(q)) + 4} y={y0(rowOf(q)) + 4} width={CELL - 8} height={CELL - 8} rx={12} fill={MARK_FILL[m]} stroke={m === "target" ? "#ff5a4f" : "rgba(255,255,255,0.35)"} strokeWidth={1.2} />
+          <rect key={`m${q}`} className="mark" x={g.sx(q) + 4} y={g.sy(q) + 4} width={CELL - 8} height={CELL - 8} rx={12} fill={MARK_FILL[m]} stroke={m === "target" ? "#ff5a4f" : "rgba(255,255,255,0.35)"} strokeWidth={1.2} />
         ))}
         {/* storm */}
-        <g className="storm" style={{ transform: `translate(${x0(stormC) + CELL / 2}px, ${y0(stormR) + CELL / 2}px)` }} pointerEvents="none">
+        <g className="storm" style={{ transform: `translate(${g.cx(d.storm)}px, ${g.cy(d.storm)}px)` }} pointerEvents="none">
           <rect x={-CELL * 1.5} y={-CELL * 1.5} width={CELL * 3} height={CELL * 3} rx={22} fill="url(#stormGrad)" stroke="#c3b5ff" strokeWidth={2} strokeDasharray="9 6" />
           <g className="spin">
             <path d="M0 0 C 10 -4, 14 8, 4 14 C -10 20, -22 4, -14 -10 C -6 -24, 18 -26, 28 -10" fill="none" stroke="rgba(220,210,255,0.55)" strokeWidth={4} strokeLinecap="round" />
@@ -116,21 +139,21 @@ export default function Board({ v, d, selected, marks, glowIslands, pickedIsland
         </g>
       </g>
       {/* coordinates */}
-      {Array.from({ length: COLS }, (_, c) => <text key={`n${c}`} x={x0(c) + CELL / 2} y={15} textAnchor="middle" fontSize="11" fill="#8fa3ad">{c + 1}</text>)}
-      {Array.from({ length: ROWS }, (_, r) => <text key={`l${r}`} x={10} y={y0(r) + CELL / 2 + 4} textAnchor="middle" fontSize="11" fill="#8fa3ad">{ROW_LETTERS[r]}</text>)}
+      {Array.from({ length: across }, (_, c) => <text key={`n${c}`} x={PAD + c * CELL + CELL / 2} y={15} textAnchor="middle" fontSize={transposed ? 15 : 11} fill="#8fa3ad">{transposed ? ROW_LETTERS[c] : c + 1}</text>)}
+      {Array.from({ length: down }, (_, r) => <text key={`l${r}`} x={10} y={PAD + r * CELL + CELL / 2 + 4} textAnchor="middle" fontSize={transposed ? 14 : 11} fill="#8fa3ad">{transposed ? r + 1 : ROW_LETTERS[r]}</text>)}
       {/* a ship going down */}
       {fx?.sunk && (
-        <g style={{ transform: `translate(${cx(fx.sunk.sq)}px, ${cy(fx.sunk.sq)}px)` }} pointerEvents="none">
+        <g style={{ transform: `translate(${g.cx(fx.sunk.sq)}px, ${g.cy(fx.sunk.sq)}px)` }} pointerEvents="none">
           <circle className="splash" r={10} fill="none" stroke="#e6f6ff" strokeWidth={2} />
           <g className="sinking"><ShipArt color={v.players[fx.sunk.owner].color} lives={0} cannons={0} masts={0} /></g>
         </g>
       )}
       {d.ships.map((s) => (
-        <ShipIcon key={s.id} s={s} at={sailing?.ship === s.id ? sailing.sq : s.sq} color={v.players[s.owner].color}
+        <ShipIcon key={s.id} g={g} s={s} at={sailing?.ship === s.id ? sailing.sq : s.sq} color={v.players[s.owner].color}
           selected={selected === s.id} glow={!!glowShips?.has(s.id)} hit={fx?.hit === s.id} />
       ))}
       {cells.map((q) => (
-        <rect key={`k${q}`} x={x0(colOf(q))} y={y0(rowOf(q))} width={CELL} height={CELL} fill="transparent" style={{ cursor: "pointer" }} onClick={() => onCell(q)}>
+        <rect key={`k${q}`} x={g.sx(q)} y={g.sy(q)} width={CELL} height={CELL} fill="transparent" style={{ cursor: "pointer" }} onClick={() => onCell(q)}>
           <title>{tooltip(v, d, q)}</title>
         </rect>
       ))}
@@ -139,7 +162,7 @@ export default function Board({ v, d, selected, marks, glowIslands, pickedIsland
 }
 
 /** Islands: soft shallows, sandy beaches and green interiors merged into organic shapes. Static per map. */
-const Land = memo(function Land({ b }: { b: MapBoard }) {
+const Land = memo(function Land({ b, g }: { b: MapBoard; g: Geo }) {
   const land = b.kind.map((k, q) => (k === "land" || k === "rock" ? q : -1)).filter((q) => q >= 0);
   const ports = b.kind.map((k, q) => (k === "port" ? q : -1)).filter((q) => q >= 0);
   const same = (p: Sq, q: Sq) => b.kind[p] === b.kind[q] && b.islandAt[p] === b.islandAt[q];
@@ -150,24 +173,25 @@ const Land = memo(function Land({ b }: { b: MapBoard }) {
   };
   const layer = (r: number, which: 0 | 1) => (
     <g filter="url(#goo)">
-      {land.map((q) => <circle key={q} cx={cx(q)} cy={cy(q)} r={r} fill={colors(q)[which]} />)}
-      {links.map(([p, q]) => <line key={`${p}-${q}`} x1={cx(p)} y1={cy(p)} x2={cx(q)} y2={cy(q)} stroke={colors(p)[which]} strokeWidth={r * 2} />)}
+      {land.map((q) => <circle key={q} cx={g.cx(q)} cy={g.cy(q)} r={r} fill={colors(q)[which]} />)}
+      {links.map(([p, q]) => <line key={`${p}-${q}`} x1={g.cx(p)} y1={g.cy(p)} x2={g.cx(q)} y2={g.cy(q)} stroke={colors(p)[which]} strokeWidth={r * 2} />)}
     </g>
   );
   return (
     <g pointerEvents="none">
       <g filter="url(#soft)" opacity={0.55}>
-        {land.map((q) => <circle key={q} cx={cx(q)} cy={cy(q)} r={CELL * 0.78} fill="#7fd3dc" />)}
-        {ports.map((q) => <circle key={`p${q}`} cx={cx(q)} cy={cy(q)} r={CELL * 0.5} fill="#8fe0e6" />)}
+        {land.map((q) => <circle key={q} cx={g.cx(q)} cy={g.cy(q)} r={CELL * 0.78} fill="#7fd3dc" />)}
+        {ports.map((q) => <circle key={`p${q}`} cx={g.cx(q)} cy={g.cy(q)} r={CELL * 0.5} fill="#8fe0e6" />)}
       </g>
-      {ports.map((q) => <circle key={`l${q}`} cx={cx(q)} cy={cy(q)} r={CELL * 0.42} fill="#3fa3c0" opacity={0.65} />)}
+      {ports.map((q) => <circle key={`l${q}`} cx={g.cx(q)} cy={g.cy(q)} r={CELL * 0.42} fill="#3fa3c0" opacity={0.65} />)}
       {layer(CELL * 0.6, 0)}
       {layer(CELL * 0.43, 1)}
       {/* barriers: long sandbars */}
       {b.barrierList.map(([p, q], i) => {
-        const horizontal = rowOf(p) !== rowOf(q);
-        const r = Math.max(rowOf(p), rowOf(q)), c = Math.max(colOf(p), colOf(q));
-        const [xa, ya, xb, yb] = horizontal ? [x0(colOf(p)) - 2, y0(r), x0(colOf(p)) + CELL + 2, y0(r)] : [x0(c), y0(rowOf(p)) - 2, x0(c), y0(rowOf(p)) + CELL + 2];
+        // The strip runs along the edge the two squares share (on screen).
+        const sameRow = g.sy(p) === g.sy(q);
+        const ex = Math.max(g.sx(p), g.sx(q)), ey = Math.max(g.sy(p), g.sy(q));
+        const [xa, ya, xb, yb] = sameRow ? [ex, g.sy(p) - 2, ex, g.sy(p) + CELL + 2] : [g.sx(p) - 2, ey, g.sx(p) + CELL + 2, ey];
         return (
           <g key={`b${i}`}>
             <line x1={xa} y1={ya} x2={xb} y2={yb} stroke="#8fe0e6" strokeWidth={16} strokeLinecap="round" opacity={0.35} />
@@ -179,7 +203,7 @@ const Land = memo(function Land({ b }: { b: MapBoard }) {
       {/* decorations */}
       {land.map((q) => {
         const kind = b.kind[q] === "rock" ? "rock" : b.islands[b.islandAt[q]!].kind;
-        const items = [0, 1, 2].map((k) => ({ x: cx(q) + (hash(q, k) - 0.5) * CELL * 0.5, y: cy(q) + (hash(q, k + 7) - 0.5) * CELL * 0.5, s: 0.7 + hash(q, k + 13) * 0.5 }));
+        const items = [0, 1, 2].map((k) => ({ x: g.cx(q) + (hash(q, k) - 0.5) * CELL * 0.5, y: g.cy(q) + (hash(q, k + 7) - 0.5) * CELL * 0.5, s: 0.7 + hash(q, k + 13) * 0.5 }));
         if (kind === "rock") return <g key={q}>{items.slice(0, 2).map((t, k) => <ellipse key={k} cx={t.x} cy={t.y} rx={4 * t.s} ry={3 * t.s} fill="#5f574a" opacity={0.8} />)}</g>;
         if (kind === "merchant") return (
           <g key={q}>{items.slice(0, 1).map((t, k) => (
@@ -200,7 +224,7 @@ const Land = memo(function Land({ b }: { b: MapBoard }) {
       })}
       {/* anchors */}
       {ports.map((q) => (
-        <g key={`a${q}`} transform={`translate(${cx(q)}, ${cy(q)})`} opacity={0.55} stroke="#0d3446" strokeWidth={2} fill="none" strokeLinecap="round">
+        <g key={`a${q}`} transform={`translate(${g.cx(q)}, ${g.cy(q)})`} opacity={0.55} stroke="#0d3446" strokeWidth={2} fill="none" strokeLinecap="round">
           <circle cx={0} cy={-8} r={2.6} />
           <line x1={0} y1={-5.5} x2={0} y2={9} />
           <line x1={-5} y1={-2} x2={5} y2={-2} />
@@ -211,20 +235,20 @@ const Land = memo(function Land({ b }: { b: MapBoard }) {
   );
 });
 
-function Badges({ b, v, d, glowIslands, pickedIslands, flagFx }: { b: MapBoard; v: GameView; d: Snap; glowIslands?: Set<string>; pickedIslands?: Set<string>; flagFx?: string }) {
+function Badges({ g, b, v, d, glowIslands, pickedIslands, flagFx }: { g: Geo; b: MapBoard; v: GameView; d: Snap; glowIslands?: Set<string>; pickedIslands?: Set<string>; flagFx?: string }) {
   return (
     <>
       {Object.values(b.islands).map((isl) => {
         const mr = isl.squares.reduce((t, q) => t + rowOf(q), 0) / isl.squares.length;
         const mc = isl.squares.reduce((t, q) => t + colOf(q), 0) / isl.squares.length;
-        const q = [...isl.squares].sort((p, r) => Math.hypot(rowOf(p) - mr, colOf(p) - mc) - Math.hypot(rowOf(r) - mr, colOf(r) - mc))[0];
-        const x = cx(q), y = cy(q);
+        const q = [...isl.squares].sort((p, r) => Math.hypot(rowOf(p) - mr, colOf(p) - mc) - Math.hypot(rowOf(r) - mr, colOf(r) - mc) || p - r)[0];
+        const x = g.cx(q), y = g.cy(q);
         const owner = d.owners[isl.key];
         const w = 14 + isl.skulls * 13;
         return (
           <g key={isl.key} pointerEvents="none">
-            {glowIslands?.has(isl.key) && isl.squares.map((s) => <circle key={s} className="glow" cx={cx(s)} cy={cy(s)} r={CELL * 0.55} fill="none" stroke="#ffe08a" strokeWidth={3} />)}
-            {pickedIslands?.has(isl.key) && isl.squares.map((s) => <circle key={`p${s}`} cx={cx(s)} cy={cy(s)} r={CELL * 0.58} fill="rgba(255,224,138,0.22)" stroke="#fff2b8" strokeWidth={3.5} />)}
+            {glowIslands?.has(isl.key) && isl.squares.map((s) => <circle key={s} className="glow" cx={g.cx(s)} cy={g.cy(s)} r={CELL * 0.55} fill="none" stroke="#ffe08a" strokeWidth={3} />)}
+            {pickedIslands?.has(isl.key) && isl.squares.map((s) => <circle key={`p${s}`} cx={g.cx(s)} cy={g.cy(s)} r={CELL * 0.58} fill="rgba(255,224,138,0.22)" stroke="#fff2b8" strokeWidth={3.5} />)}
             {isl.kind === "merchant" ? (
               <g transform={`translate(${x}, ${y})`} filter="url(#shadow)" data-market={isl.key}>
                 <rect x={-9} y={-11} width={18} height={22} rx={6} fill="#a8692f" stroke="#4a2a0e" strokeWidth={1.2} />
@@ -279,9 +303,9 @@ function tooltip(v: GameView, d: Snap, q: Sq): string {
   return parts.join(" · ");
 }
 
-function ShipIcon({ s, at, color, selected, glow, hit }: { s: Ship; at: Sq; color: string; selected: boolean; glow: boolean; hit: boolean }) {
+function ShipIcon({ g, s, at, color, selected, glow, hit }: { g: Geo; s: Ship; at: Sq; color: string; selected: boolean; glow: boolean; hit: boolean }) {
   return (
-    <g className="ship-pos" style={{ transform: `translate(${cx(at)}px, ${cy(at)}px)` }} pointerEvents="none">
+    <g className="ship-pos" style={{ transform: `translate(${g.cx(at)}px, ${g.cy(at)}px)` }} pointerEvents="none">
       {(selected || glow) && (
         <ellipse cx={0} cy={4} rx={22} ry={19} fill={selected ? "rgba(255,255,255,0.12)" : "rgba(255,90,79,0.12)"} stroke={selected ? "#fff" : "#ff5a4f"} strokeWidth={2.2} strokeDasharray={selected ? "" : "5 3"} className={glow && !selected ? "glow" : ""} />
       )}

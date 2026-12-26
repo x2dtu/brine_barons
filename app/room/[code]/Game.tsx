@@ -23,6 +23,19 @@ type Editor =
   | { kind: "threat"; ship: number; target: Target }
   | { kind: "bribe" };
 
+/** True while a CSS media query matches. */
+function useMedia(query: string): boolean {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const f = () => setOn(m.matches);
+    f();
+    m.addEventListener("change", f);
+    return () => m.removeEventListener("change", f);
+  }, [query]);
+  return on;
+}
+
 export default function Game({ update }: { update: RoomUpdate }) {
   const v = update.game!;
   const me = v.you;
@@ -39,6 +52,8 @@ export default function Game({ update }: { update: RoomUpdate }) {
   const [deed, setDeed] = useState<{ mine?: string; theirs?: string }>({});
   const [now, setNow] = useState(Date.now());
   const pb = usePlayback(v);
+  // Portrait phones get the map transposed (12 squares across instead of 18), so squares are bigger.
+  const tall = useMedia("(max-width: 700px) and (orientation: portrait)");
   const d = pb.display;
   const { flights, land } = useFlights(v, pb.current);
   // Dialogs belong to the moment they were opened in; anything happening in the game closes them.
@@ -209,7 +224,7 @@ export default function Game({ update }: { update: RoomUpdate }) {
           {deedActive && pb.settled && <DeedBar v={v} deed={deed} send={send} />}
           <div className="board-wrap">
             <Board v={v} d={d} selected={pb.settled ? sel : null} marks={pb.settled ? marks : new Map()} glowIslands={pb.settled ? glowIslands : undefined} pickedIslands={pickedIslands}
-              glowShips={pb.settled ? glowShips : undefined} current={pb.current} sailing={pb.sailing} onCell={onCell} />
+              glowShips={pb.settled ? glowShips : undefined} current={pb.current} sailing={pb.sailing} onCell={onCell} transposed={tall} />
             <Spotlight v={v} e={pb.current} />
             {v.phase === "play" && <Feed v={v} shown={pb.shown} idle={pb.settled} />}
           </div>

@@ -2,7 +2,7 @@
 // Plays a short game (5 Infamy) as the host against 2 AI captains through the real UI.
 // Usage: PORT=3002 npm start (in another terminal), then: npm run ui-test [-- url] [--headed]
 import { mkdirSync } from "node:fs";
-import { chromium, type Page } from "playwright-core";
+import { chromium, devices, type Page } from "playwright-core";
 import { boardFor } from "../src/game/engine";
 import { COLS } from "../src/game/board";
 
@@ -45,6 +45,24 @@ async function main() {
   check("board has 216 clickable squares", (await page.locator("svg.board-svg > rect[style]").count()) === 216);
   await shot(page, "2-pick");
 
+  // Phone check: watch the same room on an iPhone-sized screen (as a spectator).
+  {
+    const phone = await browser.newContext({ ...devices["iPhone 13"] });
+    const mp = await phone.newPage();
+    mp.on("pageerror", (e) => errors.push(`phone: ${e}`));
+    await mp.goto(page.url());
+    await mp.fill("input", "Phone");
+    await mp.click("text=Join room");
+    await mp.waitForSelector("svg.board-svg");
+    const vb = (await mp.locator("svg.board-svg").getAttribute("viewBox"))!.split(" ").map(Number);
+    check("phone portrait: map is transposed (taller than wide)", vb[3] > vb[2], vb.join(" "));
+    const w = (await mp.locator("svg.board-svg").boundingBox())!.width;
+    check("phone portrait: map spans the screen", w > 360, String(w));
+    await mp.waitForTimeout(1500);
+    check("phone: event feed hidden on the board", !(await mp.locator(".feed").isVisible().catch(() => false)));
+    await mp.screenshot({ path: `${OUT}/phone.png`, fullPage: true });
+    await phone.close();
+  }
   const board = boardFor("brine-reach");
   let picked = false, rolled = false, sailed = false, modals = 0, turns = 0, spotlights = 0, feed = false;
   const deadline = Date.now() + 8 * 60_000;

@@ -206,3 +206,24 @@ code { background: #0c151b; padding: 2px 6px; border-radius: 4px; }
 .embargo-card .rcard { transform: scale(1.35); margin: 14px; animation: pop .5s ease-out; }
 .embargo-card .rcard .rcount { display: none; }
 .embargo-card .rcard.empty { opacity: 1; filter: none; }
+
+/* phones */
+@media (max-width: 700px) {
+  .game { padding: 6px; gap: 8px; }
+  .topbar { gap: 8px; }
+  .topbar .muted { font-size: .8rem; }
+  .players { gap: 5px; }
+  .pchip { flex: 1 1 calc(50% - 5px); gap: 6px; padding: 4px 8px; font-size: .78rem; flex-wrap: wrap; }
+  .pchip .pts { font-size: 1.05rem; }
+  .pchip .stats { gap: 5px; }
+  .prompt { font-size: .9rem; padding: 8px 10px; min-height: 50px; }
+  .feed, .feed-toggle { display: none; }
+  .board-svg { border-radius: 10px; }
+  .layout { gap: 8px; }
+  .panel { padding: 10px 12px; }
+  .rcard { width: 58px; height: 78px; }
+  .spotlight { min-width: 220px; max-width: 92%; padding: 12px 14px; }
+  .spot-battle .total { font-size: 1.4rem; }
+  .modal { padding: 14px; }
+  .offer-grid { gap: 6px; font-size: .8rem; }
+}
