@@ -71,3 +71,30 @@ export function ResCard({ r, n, onClick, disabled, small }: { r: Res; n: number;
     </button>
   );
 }
+
+/** Ship upgrade icons: a heart (life), a cannon, a sail (mast). Empty slots are drawn faded. */
+export function UpIcon({ kind, on = true, size = 18 }: { kind: "life" | "cannon" | "mast"; on?: boolean; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" style={{ verticalAlign: "middle", opacity: on ? 1 : 0.28, flexShrink: 0 }}>
+      {kind === "life" && (
+        <path d="M12 21 C5 15.5 2.5 12.5 2.5 8.5 A5 5 0 0 1 12 6 A5 5 0 0 1 21.5 8.5 C21.5 12.5 19 15.5 12 21 Z" fill={on ? "#ff4d5e" : "#8fa3ad"} stroke="#3a0a10" strokeWidth="1.2" />
+      )}
+      {kind === "cannon" && (
+        <g>
+          <path d="M3 10.5 L17 6.5 L18.5 11.5 L5 15 Z" fill={on ? "#2b2b2b" : "#8fa3ad"} stroke="#000" strokeWidth="1" />
+          <ellipse cx="18" cy="9" rx="1.6" ry="2.8" transform="rotate(-16 18 9)" fill="#555" />
+          <circle cx="8" cy="16.5" r="4" fill={on ? "#8a5a2b" : "#8fa3ad"} stroke="#3a220c" strokeWidth="1.2" />
+          <circle cx="8" cy="16.5" r="1.2" fill="#3a220c" />
+        </g>
+      )}
+      {kind === "mast" && (
+        <g>
+          <line x1="11" y1="2" x2="11" y2="21" stroke={on ? "#5a3412" : "#8fa3ad"} strokeWidth="2" />
+          <path d="M12 3.5 C20 7 20 14 12 17 Z" fill={on ? "#f6efdc" : "#8fa3ad"} stroke="#8a7f68" strokeWidth="1" />
+          <path d="M10 6 C4 9 4 14 10 16 Z" fill={on ? "#e9dfc4" : "#8fa3ad"} stroke="#8a7f68" strokeWidth="1" />
+          <path d="M4 20 H18" stroke={on ? "#7b4b26" : "#8fa3ad"} strokeWidth="2.5" strokeLinecap="round" />
+        </g>
+      )}
+    </svg>
+  );
+}

@@ -64,6 +64,7 @@ async function main() {
     await phone.close();
   }
   const board = boardFor("brine-reach");
+  let inspected = false;
   let picked = false, rolled = false, sailed = false, modals = 0, turns = 0, spotlights = 0, feed = false;
   const deadline = Date.now() + 8 * 60_000;
   const heights = new Set<string>();
@@ -116,6 +117,8 @@ async function main() {
     }
     const end = page.locator("button", { hasText: /^End turn/ });
     if (await end.count() && await end.isEnabled()) {
+      // Turn controls stay visible during playback but only take input once it's done.
+      if (await page.locator(".prompt.playing").count()) { await page.waitForTimeout(200); continue; }
       if (!sailed) {
         // Try to select one of our ships: click each ship square until a ship panel appears, then sail one step.
         for (let q = 0; q < 216 && !sailed; q++) {
@@ -131,8 +134,28 @@ async function main() {
             await page.waitForTimeout(300);
             const tollModal = page.locator(".modal", { hasText: "Storm toll" });
             if (await tollModal.count()) await tollModal.locator("button", { hasText: "Cancel" }).click();
-            else sailed = true;
+            else {
+              sailed = true;
+              // The ship panel must stay on screen through the playback of our own move (no flicker).
+              let gaps = 0;
+              for (let k = 0; k < 30; k++) { if (!(await page.locator(".ship-panel").count())) gaps++; await page.waitForTimeout(30); }
+              check("ship panel stays up while our own move plays back", gaps === 0, `missing in ${gaps}/30 samples`);
+            }
           }
+        }
+      }
+      if (!inspected) {
+        for (let q = 0; q < 216 && !inspected; q++) {
+          const tip = await cell(page, q).locator("title").textContent();
+          if (!tip?.includes("ship") || tip.includes("Tester's ship")) continue;
+          await cell(page, q).click();
+          await page.waitForTimeout(250);
+          const panel = page.locator(".ship-panel", { hasText: "'s ship" });
+          inspected = true;
+          check("tapping an enemy ship shows its details", (await panel.count()) > 0);
+          check("enemy ship details have no moves or upgrade buttons", (await panel.locator(".moves-pill, button.up-card").count()) === 0);
+          await shot(page, "3c-inspect");
+          await panel.locator(".close-x").click().catch(() => {});
         }
       }
       await end.click();

@@ -10,8 +10,8 @@ import { reachable, movesLeft, actorsOf } from "../../../src/game/helpers";
 import { TREASURE_BY_ID } from "../../../src/game/treasure";
 import { RESOURCES, emptyHand, type Action, type GameView, type Hand, type Res, type Ship, type Target } from "../../../src/game/types";
 import type { RoomUpdate } from "../../../src/server/protocol";
-import Board, { type Mark } from "./Board";
-import { Die, ResCard, ResIcon } from "./Icons";
+import Board, { ShipArt, type Mark } from "./Board";
+import { Die, ResCard, ResIcon, UpIcon } from "./Icons";
 import { Feed, Spotlight } from "./Overlay";
 import { usePlayback } from "./playback";
 import { FlyLayer, InfamyCard, useFlights } from "./Flights";
@@ -58,6 +58,8 @@ function Table({ update, v, handoff }: { update: RoomUpdate; v: GameView; handof
   const R = rulesFor(v);
   const [sel, setSel] = useState<number | null>(null);
   const [placing, setPlacing] = useState(false);
+  /** A ship being looked at (any owner): read-only details. */
+  const [inspect, setInspect] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [toll, setToll] = useState<{ ship: number; path: Sq[]; need: number } | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -133,6 +135,8 @@ function Table({ update, v, handoff }: { update: RoomUpdate; v: GameView; handof
   const ship = myShips.find((s) => s.id === sel) ?? null;
   useEffect(() => { if (sel !== null && !v.ships.some((s) => s.id === sel && s.owner === me)) setSel(null); }, [v.ships, sel, me]);
   useEffect(() => { if (!liveTurn) { setPlacing(false); setMarket(null); } }, [liveTurn]);
+  const inspected = inspect !== null ? d.ships.find((x) => x.id === inspect) ?? null : null;
+  useEffect(() => { if (inspect !== null && !v.ships.some((x) => x.id === inspect)) setInspect(null); }, [v.ships, inspect]);
   const reach = useMemo(() => (myTurn && ship ? reachable(v, ship) : new Map()), [v, ship, myTurn]);
 
   // Treasure choices that need a square.
@@ -162,6 +166,13 @@ function Table({ update, v, handoff }: { update: RoomUpdate; v: GameView; handof
 
   async function onCell(q: Sq) {
     setError("");
+    // Looking at ships works any time: enemies always, your own when you can't act with them right now.
+    const tapped = d.ships.find((x) => x.sq === q);
+    const canCommand = tapped && tapped.owner === me && myTurn && !placing && !(tre && squareChoice);
+    if (tapped && !canCommand && v.phase === "play" && !(pend?.kind === "placeShip" && pend.player === me) && !(tre && squareChoice)) {
+      setInspect(inspect === tapped.id ? null : tapped.id);
+      return;
+    }
     if (!pb.settled) return;
     if (v.phase === "pick") {
       const key = board.islandAt[q];
@@ -189,14 +200,14 @@ function Table({ update, v, handoff }: { update: RoomUpdate; v: GameView; handof
       return;
     }
     const here = shipAt(v, q);
-    if (here && here.owner === me) return setSel(here.id === sel ? null : here.id);
+    if (here && here.owner === me) { setInspect(null); return setSel(here.id === sel ? null : here.id); }
     if (ship && reach.has(q)) {
       const r = reach.get(q)!;
       if (r.crossings > 0) setToll({ ship: ship.id, path: r.path, need: r.crossings * 2 });
       else await send({ type: "sail", ship: ship.id, path: r.path });
       return;
     }
-    if (!here) setSel(null);
+    if (!here) { setSel(null); setInspect(null); }
   }
 
   const lastDice = [...v.log].reverse().find((e) => e.dice && e.n <= pb.shown);
@@ -237,7 +248,7 @@ function Table({ update, v, handoff }: { update: RoomUpdate; v: GameView; handof
           {error && <div className="error">{error}</div>}
           {deedActive && pb.settled && <DeedBar v={v} deed={deed} send={send} />}
           <div className="board-wrap">
-            <Board v={v} d={d} selected={pb.settled ? sel : null} marks={pb.settled ? marks : new Map()} glowIslands={pb.settled ? glowIslands : undefined} pickedIslands={pickedIslands}
+            <Board v={v} d={d} selected={inspect ?? (pb.settled ? sel : null)} marks={pb.settled ? marks : new Map()} glowIslands={pb.settled ? glowIslands : undefined} pickedIslands={pickedIslands}
               glowShips={pb.settled ? glowShips : undefined} current={pb.current} sailing={pb.sailing} onCell={onCell} transposed={tall} />
             <Spotlight v={v} e={pb.current} />
             {v.phase === "play" && <Feed v={v} shown={pb.shown} idle={pb.settled} />}
@@ -250,31 +261,31 @@ function Table({ update, v, handoff }: { update: RoomUpdate; v: GameView; handof
               <div className="hand">
                 {RESOURCES.map((r) => <ResCard key={r} r={r} n={shownHand[r]} />)}
               </div>
-              {myTurn && (
-                <div className="row">
-                  <button className="small" disabled={hand.gold < R.stashGold} onClick={() => send({ type: "stash" })}>Stash {R.stashGold} <ResIcon r="gold" size={14} /> → Infamy card</button>
-                  {!v.turn.shipless || v.turn.shipless.acquired ? (
-                    <button className={`small ${placing ? "active" : ""}`} disabled={!hasCards(hand, R.costs.ship) || myShips.length >= R.maxShips} onClick={() => setPlacing(!placing)}>
-                      {placing ? "Cancel ship" : "Build ship"}
-                    </button>
-                  ) : null}
-                </div>
-              )}
-              <div className="costs">
-                {(["ship", "cannon", "mast", "life"] as const).map((k) => (
-                  <div key={k} className={`cost ${hasCards(hand, R.costs[k]) ? "can" : ""}`}>
-                    <span className="cname">{k}</span><Cost c={R.costs[k]} />
-                  </div>
-                ))}
+              <div className="buy-tiles" inert={!myTurn}>
+                <BuyTile
+                  title="Stash loot" sub={`${R.stashGold} gold → 1 Infamy card`} cost={{ gold: R.stashGold }} hand={hand}
+                  art={<InfamyCard />} ready={myTurn && hand.gold >= R.stashGold}
+                  onClick={() => send({ type: "stash" })} />
+                <BuyTile
+                  title={placing ? "Place your ship" : "Build a ship"}
+                  sub={placing ? "Click a glowing square · tap to cancel" : myShips.length >= R.maxShips ? `Fleet full (${R.maxShips}/${R.maxShips})` : `Fleet ${myShips.length}/${R.maxShips}`}
+                  cost={R.costs.ship} hand={hand} active={placing}
+                  art={<svg viewBox="-24 -26 48 48" className="tile-ship"><ShipArt color={v.players[me].color} lives={3} cannons={0} masts={0} /></svg>}
+                  ready={myTurn && (!v.turn.shipless || v.turn.shipless.acquired) && hasCards(hand, R.costs.ship) && myShips.length < R.maxShips}
+                  onClick={() => setPlacing(!placing)} />
               </div>
             </div>
           )}
-          {myTurn && <TurnPanel v={v} send={send} hand={hand} />}
-          {myTurn && ship && (
-            <ShipPanel v={v} ship={ship} hand={hand} send={send} openThreat={(t) => setEditor({ kind: "threat", ship: ship.id, target: t })} openMarket={() => setMarket(ship.id)} />
-          )}
-          {myTurn && !ship && myShips.length > 0 && <div className="panel muted">Click one of your ships to sail, fight, dig or upgrade it.</div>}
-          {myTurn && <TradePanel v={v} open={(to) => setEditor(to === "table" ? { kind: "table" } : { kind: "trade", to })} />}
+          {inspected && <ShipPanel v={v} ship={inspected} hand={hand} send={send} readOnly onClose={() => setInspect(null)} openThreat={() => {}} openMarket={() => {}} />}
+          {/* Turn panels stay up during the short playback after each action (no flicker); they take input once it's done. */}
+          <div className="col" style={{ gap: 10 }} inert={!myTurn}>
+            {liveTurn && <TurnPanel v={v} send={send} hand={hand} />}
+            {liveTurn && ship && (
+              <ShipPanel v={v} ship={ship} hand={hand} send={send} openThreat={(t) => setEditor({ kind: "threat", ship: ship.id, target: t })} openMarket={() => setMarket(ship.id)} />
+            )}
+            {liveTurn && !ship && myShips.length > 0 && <div className="panel muted">Click one of your ships to sail, fight, dig or upgrade it.</div>}
+            {liveTurn && <TradePanel v={v} open={(to) => setEditor(to === "table" ? { kind: "table" } : { kind: "trade", to })} />}
+          </div>
           <div className="panel">
             <h3>What happened {lastDice?.dice && <span className="dice">{lastDice.dice.map((n, i) => <Die key={i} n={n} size={20} />)}</span>}</h3>
             <div className="log" ref={logRef}>
@@ -329,8 +340,13 @@ function Table({ update, v, handoff }: { update: RoomUpdate; v: GameView; handof
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const fmtCost = (c: Partial<Hand>) => fmtHand(c);
-function Cost({ c }: { c: Partial<Hand> }) {
-  return <span className="cost-items">{RESOURCES.filter((r) => c[r]).map((r) => <span key={r}>{c[r]}<ResIcon r={r} size={15} /></span>)}</span>;
+/** Cost chips; with a hand, resources you're short of are marked. */
+function Cost({ c, hand }: { c: Partial<Hand>; hand?: Hand }) {
+  return (
+    <span className="cost-items">
+      {RESOURCES.filter((r) => c[r]).map((r) => <span key={r} className={hand && hand[r] < (c[r] ?? 0) ? "short" : ""}>{c[r]}<ResIcon r={r} size={15} /></span>)}
+    </span>
+  );
 }
 
 function Prompt({ v, me, secs, placing, squareChoice, ship }: { v: GameView; me: number; secs: number | null; placing: boolean; squareChoice: string | null; ship: Ship | null }) {
@@ -373,6 +389,19 @@ function Prompt({ v, me, secs, placing, squareChoice, ship }: { v: GameView; me:
       <span>{text}</span>
       {secs !== null && <span className="timer">⏳ {secs}s</span>}
     </div>
+  );
+}
+
+/** A big tappable purchase tile (stash loot, build a ship). */
+function BuyTile({ title, sub, cost, hand, art, ready, active, onClick }: {
+  title: string; sub: string; cost: Partial<Hand>; hand: Hand; art: React.ReactNode; ready: boolean; active?: boolean; onClick: () => void;
+}) {
+  return (
+    <button type="button" className={`buy-tile ${ready ? "ready" : ""} ${active ? "active" : ""}`} disabled={!ready && !active} onClick={onClick}>
+      <span className="tile-art">{art}</span>
+      <span className="tile-text"><b>{title}</b><small>{sub}</small></span>
+      {!active && <span className="tile-cost"><Cost c={cost} hand={hand} /></span>}
+    </button>
   );
 }
 
@@ -423,14 +452,19 @@ function TurnPanel({ v, send, hand }: { v: GameView; send: (a: Action) => Promis
   );
 }
 
-function ShipPanel({ v, ship, hand, send, openThreat, openMarket }: {
+function ShipPanel({ v, ship, hand, send, openThreat, openMarket, readOnly = false, onClose }: {
   v: GameView; ship: Ship; hand: Hand; send: (a: Action) => Promise<boolean>; openThreat: (t: Target) => void; openMarket: () => void;
+  /** Just looking (any ship): no moves, upgrades or actions. */
+  readOnly?: boolean;
+  onClose?: () => void;
 }) {
   const R = rulesFor(v);
   const board = boardFor(v.mapId);
   const me = v.you;
+  const color = v.players[ship.owner].color;
   const key = portIsland(v, ship.sq);
   const isl = key ? board.islands[key] : null;
+  const storm = inStorm(v.storm, ship.sq);
   const targets: Target[] = [];
   if (isl?.kind === "resource" && v.owners[isl.key] !== me) targets.push({ kind: "island", key: isl.key });
   for (const n of neighbors(ship.sq)) { const o = shipAt(v, n); if (o && o.owner !== me) targets.push({ kind: "ship", id: o.id }); }
@@ -440,29 +474,87 @@ function ShipPanel({ v, ship, hand, send, openThreat, openMarket }: {
     const o = v.ships.find((x) => x.id === t.id)!;
     return winChance(ship.cannons, o.cannons);
   };
+  const moves = movesLeft(v, ship);
+  const frozen = v.turn.rolled !== null && (v.turn.frozen.includes(ship.id) || v.turn.mastLeft[ship.id] === undefined);
+  const where = isl ? `${isl.kind === "merchant" ? "Docked at" : "In the port of"} ${isl.name}` : "Open sea";
+  const ups = [
+    { item: "life" as const, name: "Lives", have: ship.lives, max: R.maxLives, effect: "Repair one life", full: "Full health" },
+    { item: "cannon" as const, name: "Cannons", have: ship.cannons, max: R.maxCannons, effect: "+1 to battle rolls", full: "Fully armed" },
+    { item: "mast" as const, name: "Masts", have: ship.masts, max: R.maxMasts, effect: v.turn.rolled === null ? "+1 move per turn" : "+1 move (from next turn)", full: "All sails up" },
+  ];
   return (
-    <div className="panel">
-      <h3>Ship at {label(ship.sq)} {inStorm(v.storm, ship.sq) && "🌀"}</h3>
-      <div className="row muted">
-        <span>♥ {ship.lives}/{R.maxLives}</span><span>💣 {ship.cannons}/{R.maxCannons}</span><span>⛵ {ship.masts}/{R.maxMasts}</span>
-        <span>moves left {movesLeft(v, ship)}</span>
+    <div className="panel ship-panel" style={{ borderColor: `${color}88` }}>
+      <div className="ship-head">
+        <svg className="ship-portrait" viewBox="-24 -26 48 48" style={{ background: `radial-gradient(circle at 50% 60%, ${color}33, transparent 70%)` }}>
+          <ShipArt color={color} lives={ship.lives} cannons={ship.cannons} masts={ship.masts} />
+        </svg>
+        <div className="ship-title">
+          <h3>{ship.owner === me ? "Your ship" : `${v.players[ship.owner].name}'s ship`} <span className="coord">{label(ship.sq)}</span></h3>
+          <span className="sub">{where}{storm && <span className="storm-badge">🌀 in the storm</span>}</span>
+        </div>
+        {readOnly ? <button className="link close-x" onClick={onClose} title="Close">×</button> : <div className={`moves-pill ${moves ? "" : "none"}`} title={frozen ? "Built after the roll: can't sail this turn" : "Moves left this turn (masts first, then the shared roll)"}>
+          <b>{v.turn.rolled === null ? "–" : moves}</b>
+          <span>{frozen ? "docked" : "moves"}</span>
+        </div>}
       </div>
-      <div className="row">
-        <button className="small" disabled={ship.cannons >= R.maxCannons || !hasCards(hand, R.costs.cannon)} onClick={() => send({ type: "build", item: "cannon", ship: ship.id })}>+ Cannon</button>
-        <button className="small" disabled={ship.masts >= R.maxMasts || !hasCards(hand, R.costs.mast)} onClick={() => send({ type: "build", item: "mast", ship: ship.id })}>+ Mast</button>
-        <button className="small" disabled={ship.lives >= R.maxLives || !hasCards(hand, R.costs.life)} onClick={() => send({ type: "build", item: "life", ship: ship.id })}>+ Life</button>
+      <div className="upgrades">
+        {ups.map((u) => {
+          const maxed = u.have >= u.max;
+          const afford = hasCards(hand, R.costs[u.item]);
+          if (readOnly) return (
+            <div key={u.item} className="up-card view">
+              <span className="up-name">{u.name}</span>
+              <span className="pips">{Array.from({ length: u.max }, (_, i) => <UpIcon key={i} kind={u.item} on={i < u.have} size={20} />)}</span>
+              <span className="up-count">{u.have} / {u.max}</span>
+            </div>
+          );
+          return (
+            <button type="button" key={u.item} className={`up-card ${maxed ? "maxed" : afford ? "ready" : ""}`} disabled={maxed || !afford}
+              onClick={() => send({ type: "build", item: u.item, ship: ship.id })}
+              title={maxed ? "" : afford ? `Buy for ${fmtHand(R.costs[u.item])}` : `Needs ${fmtHand(R.costs[u.item])}`}>
+              <span className="up-name">{u.name}</span>
+              <span className="pips">{Array.from({ length: u.max }, (_, i) => <UpIcon key={i} kind={u.item} on={i < u.have} size={20} />)}</span>
+              <span className="up-effect">{maxed ? u.full : u.effect}</span>
+              <span className="up-buy">{maxed ? "Maxed" : <><span className="plus">+</span><Cost c={R.costs[u.item]} hand={hand} /></>}</span>
+            </button>
+          );
+        })}
       </div>
-      {digs.map((i) => <button key={i} className="good" onClick={() => send({ type: "dig", ship: ship.id, site: i })}>✕ Dig for treasure at {label(v.digs[i])}</button>)}
-      {isl?.kind === "merchant" && (
-        <button disabled={inStorm(v.storm, ship.sq) || handTotal(hand) < 2} title={handTotal(hand) < 2 ? "You need 2 cards to swap" : inStorm(v.storm, ship.sq) ? "The storm has closed this market" : ""} onClick={openMarket}>🛢️ Market: swap 2 cards for 1</button>
+      {!readOnly && (digs.length > 0 || isl?.kind === "merchant") && (
+        <div className="ship-actions">
+          {digs.map((i) => (
+            <button key={i} className="act dig" onClick={() => send({ type: "dig", ship: ship.id, site: i })}>
+              <span className="act-icon">✕</span><span><b>Dig for treasure</b><small>Dig site at {label(v.digs[i])}</small></span>
+            </button>
+          ))}
+          {isl?.kind === "merchant" && (
+            <button className="act market" disabled={storm || handTotal(hand) < 2} onClick={openMarket}
+              title={handTotal(hand) < 2 ? "You need 2 cards to swap" : storm ? "The storm has closed this market" : ""}>
+              <span className="act-icon">🛢️</span><span><b>Market</b><small>{storm ? "Closed by the storm" : "Swap any 2 cards for 1 of your choice"}</small></span>
+            </button>
+          )}
+        </div>
       )}
-      {targets.map((t) => {
+      {!readOnly && targets.map((t) => {
         const why = attackProblem(v, me, ship.id, t);
-        const owner = t.kind === "ship" ? v.ships.find((x) => x.id === t.id)!.owner : v.owners[t.key];
+        const foe = t.kind === "ship" ? v.ships.find((x) => x.id === t.id)! : null;
+        const owner = foe ? foe.owner : v.owners[(t as { key: string }).key];
         const threatWhy = owner == null ? "unowned" : attackProblem(v, me, ship.id, t, true);
+        const p = odds(t);
+        const tisl = t.kind === "island" ? board.islands[t.key] : null;
         return (
-          <div key={JSON.stringify(t)} className="ship-card">
-            <span>{targetName(v, t)} · win chance {Math.round(odds(t) * 100)}%</span>
+          <div key={JSON.stringify(t)} className="target-card" style={{ borderLeftColor: owner != null ? v.players[owner].color : "#8fa3ad" }}>
+            <div className="target-head">
+              <b>{tisl ? tisl.name : `${v.players[foe!.owner].name}'s ship`}</b>
+              <span className="muted">
+                {tisl ? <>{"☠".repeat(tisl.skulls)} {owner != null ? `· ${v.players[owner].name}` : "· unclaimed"}</>
+                  : <><UpIcon kind="life" size={13} /> {foe!.lives} <UpIcon kind="cannon" size={13} /> {foe!.cannons}</>}
+              </span>
+            </div>
+            <div className="odds" title="Chance your attack wins (ties go to you)">
+              <div className="odds-bar"><div style={{ width: `${Math.round(p * 100)}%`, background: p >= 0.6 ? "var(--good)" : p >= 0.4 ? "var(--accent)" : "var(--red)" }} /></div>
+              <span>{Math.round(p * 100)}% to win</span>
+            </div>
             <div className="row">
               <button className="danger small" disabled={!!why} title={why ?? ""} onClick={() => send({ type: "attack", ship: ship.id, target: t })}>⚔️ Attack</button>
               {owner != null && <button className="small" disabled={!!threatWhy} title={threatWhy ?? ""} onClick={() => openThreat(t)}>😠 Threaten</button>}
