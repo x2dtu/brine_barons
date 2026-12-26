@@ -1,5 +1,5 @@
 import { type Sq, neighbors, canPass } from "./board";
-import { boardFor, inStorm, shipAt, handTotal } from "./engine";
+import { boardFor, inStorm, shipAt, handTotal, pendingActors } from "./engine";
 import type { GameView, Ship } from "./types";
 
 export interface Reach {
@@ -45,3 +45,11 @@ export function reachable(v: GameView, ship: Ship): Map<Sq, Reach> {
 }
 
 export const RES_ICON: Record<string, string> = { wood: "🪵", iron: "⛓️", rum: "🍾", gold: "🪙" };
+
+/** Seats the game is waiting on, from a view. */
+export function actorsOf(v: GameView): number[] {
+  if (v.phase === "over") return [];
+  if (v.phase === "pick") return [v.pick.order[v.pick.idx]];
+  if (v.pending) return pendingActors(v.pending);
+  return [v.turn.player];
+}

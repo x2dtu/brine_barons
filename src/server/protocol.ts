@@ -5,6 +5,8 @@ export interface LobbySeat {
   name: string;
   connected: boolean;
   isHost: boolean;
+  /** This seat belongs to your device (pass-and-play). */
+  yours: boolean;
 }
 
 export interface LobbyView {
@@ -17,7 +19,10 @@ export interface LobbyView {
 
 export interface RoomUpdate {
   lobby: LobbyView;
+  /** Your view of the game. With several seats on this device it's the public view (no private info). */
   game: GameView | null;
+  /** Pass-and-play: game seats on this device and each one's private view. */
+  local?: { seats: number[]; views: Record<number, GameView> };
   /** Ms until the current choice is made automatically (negotiation timeout or AFK), if a timer runs. */
   deadline: number | null;
   /** Seat the deadline applies to. */

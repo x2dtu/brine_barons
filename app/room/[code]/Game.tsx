@@ -6,7 +6,7 @@ import {
   boardFor, rulesFor, buildSpots, canDig, canTrade, attackProblem, portIsland, shipAt, inStorm, shipsOf, islandsOf,
   hasCards, handTotal, fmtHand, targetName, winChance, pendingResponder, pendingActors,
 } from "../../../src/game/engine";
-import { reachable, movesLeft } from "../../../src/game/helpers";
+import { reachable, movesLeft, actorsOf } from "../../../src/game/helpers";
 import { TREASURE_BY_ID } from "../../../src/game/treasure";
 import { RESOURCES, emptyHand, type Action, type GameView, type Hand, type Res, type Ship, type Target } from "../../../src/game/types";
 import type { RoomUpdate } from "../../../src/server/protocol";
@@ -36,8 +36,22 @@ function useMedia(query: string): boolean {
   return on;
 }
 
+/**
+ * Picks which view to show. With several players on this device (pass-and-play), private info is shown only to
+ * the local player the game is waiting on, after the device has been handed to them.
+ */
 export default function Game({ update }: { update: RoomUpdate }) {
-  const v = update.game!;
+  const pub = update.game!;
+  const local = update.local;
+  const actor = local ? actorsOf(pub).find((p) => local.seats.includes(p)) ?? null : null;
+  const [holder, setHolder] = useState<number | null>(null);
+  useEffect(() => { if (actor === null) setHolder(null); }, [actor]);
+  const v = local && actor !== null && holder === actor ? local.views[actor] : pub;
+  const handoff = local && actor !== null && holder !== actor ? { seat: actor, ok: () => setHolder(actor) } : null;
+  return <Table update={update} v={v} handoff={handoff} />;
+}
+
+function Table({ update, v, handoff }: { update: RoomUpdate; v: GameView; handoff: { seat: number; ok: () => void } | null }) {
   const me = v.you;
   const spectator = me < 0;
   const board = boardFor(v.mapId);
@@ -88,7 +102,7 @@ export default function Game({ update }: { update: RoomUpdate }) {
   useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [v.log.length]);
 
   const send = async (a: Action) => {
-    const res = await emitAck("game:action", a);
+    const res = await emitAck("game:action", { action: a, seat: me >= 0 ? me : undefined });
     setError(res.error ?? "");
     return !res.error;
   };
@@ -299,6 +313,15 @@ export default function Game({ update }: { update: RoomUpdate }) {
           sirenShip={sirenShip} setSirenShip={setSirenShip} />
       )}
       {v.phase === "over" && <GameOver v={v} update={update} />}
+      {handoff && v.phase !== "over" && pb.settled && (
+        <div className="modal-back handoff-back">
+          <div className="modal handoff" style={{ borderColor: v.players[handoff.seat].color }}>
+            <h2>🔁 Pass the device</h2>
+            <p>Hand it to <b style={{ color: v.players[handoff.seat].color }}>{v.players[handoff.seat].name}</b>. Everyone else, no peeking at their cards!</p>
+            <button className="primary big" onClick={handoff.ok}>I'm {v.players[handoff.seat].name}: show my turn</button>
+          </div>
+        </div>
+      )}
       <FlyLayer flights={flights} land={land} />
     </main>
   );

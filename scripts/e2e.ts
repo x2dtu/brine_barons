@@ -24,24 +24,31 @@ async function main() {
   const { code } = await ack<{ code: string }>(clients[0], "room:create", { name: names[0], token: tokens[0] });
   console.log("room", code);
   for (let i = 0; i < clients.length; i++) await ack(clients[i], "room:join", { code, name: names[i], token: tokens[i] });
+  // Pass-and-play: Cora's device also seats Dana.
+  clients[2].emit("room:addLocal", "Dana");
   clients[0].emit("room:addAi");
   clients[0].emit("room:settings", { slowAi: false, winTarget: 7 });
   const denied = await ack<{ error?: string }>(clients[1], "room:start");
   if (!denied.error) fail("a guest was allowed to start");
 
-  let rejected = 0, updates = 0, privateSeen = 0;
+  let rejected = 0, updates = 0, privateSeen = 0, sharedSeen = 0;
   const done = new Promise<RoomUpdate>((resolve) => {
     clients.forEach((s, ci) => {
       let busy = false;
       let latest: RoomUpdate | null = null;
       const tryAct = async () => {
-        const g = latest?.game;
-        if (!g || busy || !acting(g).includes(g.you)) return;
+        const pub = latest?.game;
+        if (!pub || busy) return;
+        // A device with several seats acts for whichever of them the game is waiting on, using that seat's view.
+        const seats = latest!.local?.seats ?? [pub.you];
+        const seat = acting(pub).find((p) => seats.includes(p));
+        if (seat === undefined) return;
+        const g = latest!.local ? latest!.local.views[seat] : pub;
         busy = true;
         let rev = latest!.rev + 1;
         const action = chooseAction(g);
         if (action) {
-          const res = await ack<{ error?: string; rev?: number }>(s, "game:action", action);
+          const res = await ack<{ error?: string; rev?: number }>(s, "game:action", latest!.local ? { action, seat } : action);
           if (res.rev) rev = res.rev;
           if (res.error) {
             rejected++;
@@ -70,8 +77,18 @@ async function main() {
         updates++;
         const raw = JSON.stringify(g);
         if (raw.includes('"rng"') || raw.includes('"deck"') || raw.includes('"script"')) fail("server-only state leaked to a client");
-        g.players.forEach((p, i) => { if (i !== g.you && p.hand) fail(`${names[ci]} saw ${p.name}'s hand`); });
-        if (!g.players[g.you].hand) fail(`${names[ci]} can't see their own hand`);
+        if (u.local) {
+          // Shared device: the public view hides every hand; each seat's view shows only that seat's hand.
+          sharedSeen++;
+          if (g.you !== -1 || g.players.some((p) => p.hand)) fail(`${names[ci]}'s shared public view shows a hand`);
+          for (const seat of u.local.seats) {
+            const lv = u.local.views[seat];
+            lv.players.forEach((p, i) => { if ((i === seat) !== !!p.hand) fail(`${names[ci]} seat ${seat} view has the wrong hands`); });
+          }
+        } else {
+          g.players.forEach((p, i) => { if (i !== g.you && p.hand) fail(`${names[ci]} saw ${p.name}'s hand`); });
+          if (!g.players[g.you].hand) fail(`${names[ci]} can't see their own hand`);
+        }
         for (const e of g.log) if (e.text.startsWith("You drew") && e.who !== g.you) fail(`${names[ci]} saw someone else's draw`);
         if (g.log.some((e) => e.text.startsWith("You drew"))) privateSeen++;
         if (g.phase === "over") return resolve(u);
@@ -88,6 +105,8 @@ async function main() {
   console.log(`final: ${g.players.map((p) => `${p.name} ${p.score}`).join(", ")}; winner ${g.players[g.winner!].name} after ${g.turnCount} turns`);
   if (rejected) fail(`${rejected} actions rejected`);
   if (!privateSeen) fail("never saw a private draw line");
+  if (!sharedSeen) fail("the shared device never got pass-and-play views");
+  if (g.players.length !== 5) fail(`expected 5 players, got ${g.players.length}`);
   console.log(`OK: ${updates} updates checked for leaks, game finished.`);
   for (const c of clients) c.close();
   process.exit(0);

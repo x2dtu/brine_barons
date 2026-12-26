@@ -15,6 +15,11 @@ npx next build
 PORT=3002 npm start          # http://127.0.0.1:3002 (binds loopback unless HOST is set)
 ```
 
+**Pass-and-play:** in the lobby, **+ Add player on this device** seats another person on the same screen. When one of
+them needs to act, a "Pass the device" screen comes up first, and their cards only show after they confirm it's
+them. While anyone else (another device or an AI) is playing, a shared device shows no one's cards. Shared devices
+get 15 extra seconds on negotiation timers for passing the device around.
+
 `npm run dev` runs the dev server with reload. Open the URL, create a room, share the 4-letter code or link, add AI
 captains if you like and press **Set sail**. Each browser tab is its own player, so you can test multiplayer locally.
 

@@ -100,13 +100,14 @@ export function registerRooms(io: Server) {
     for (const s of sockets) {
       const token = s.data.token as string;
       const seatIdx = room.seats.findIndex((x) => x.token === token);
-      const gameIdx = room.gameSeats.findIndex((x) => x.token === token);
+      const mine = room.gameSeats.map((x, i) => (x.token === token ? i : -1)).filter((i) => i >= 0);
       const lobby: LobbyView = {
         code: room.code,
         seats: room.seats.map((x) => ({
           kind: x.kind, name: x.name,
           connected: x.kind === "ai" || (!!x.token && connected.has(x.token)),
-          isHost: x.token === room.hostToken,
+          isHost: x.token === room.hostToken && x === room.seats.find((y) => y.token === room.hostToken),
+          yours: x.token === token,
         })),
         settings: room.settings,
         you: seatIdx,
@@ -114,7 +115,9 @@ export function registerRooms(io: Server) {
       };
       const update: RoomUpdate = {
         lobby,
-        game: room.game ? viewFor(room.game, gameIdx) : null,
+        // One seat: its own view. Several (pass-and-play): the public view plus each seat's private view.
+        game: room.game ? viewFor(room.game, mine.length === 1 ? mine[0] : -1) : null,
+        local: room.game && mine.length > 1 ? { seats: mine, views: Object.fromEntries(mine.map((i) => [i, viewFor(room.game!, i)])) } : undefined,
         deadline: room.deadline ? Math.max(0, room.deadline - Date.now()) : null,
         deadlineSeat: room.deadlineSeat,
         autoSeats,
@@ -187,7 +190,9 @@ export function registerRooms(io: Server) {
     room.waitKey = key;
     if (!humans.length) return;
     const negotiation = timeoutAction(g, humans[0]);
-    const ms = negotiation ? (pend!.kind.startsWith("bribe") ? BRIBE_MS : TRADE_MS) : AFK_MS;
+    // Passing a shared device around takes a moment, so those seats get extra time.
+    const shared = room.gameSeats.filter((x) => x.token && x.token === room.gameSeats[humans[0]]?.token).length > 1;
+    const ms = (negotiation ? (pend!.kind.startsWith("bribe") ? BRIBE_MS : TRADE_MS) : AFK_MS) + (shared ? 15_000 : 0);
     room.deadline = Date.now() + playback + ms;
     room.deadlineSeat = humans[0];
     room.waitTimer = setTimeout(() => {
@@ -261,11 +266,12 @@ export function registerRooms(io: Server) {
           room.seats.push({ kind: "human", name: cleanName(msg.name), token });
         }
       }
-      const gi = room.gameSeats.findIndex((s) => s.token === token && s.standIn);
-      if (gi >= 0 && room.game) {
-        room.gameSeats[gi].standIn = false;
-        room.game.players[gi].kind = "human";
-      }
+      room.gameSeats.forEach((s, gi) => {
+        if (s.token === token && s.standIn && room.game) {
+          s.standIn = false;
+          room.game.players[gi].kind = "human";
+        }
+      });
       if (socket.data.code && socket.data.code !== code) await socket.leave(socket.data.code);
       socket.data.code = code;
       socket.data.token = token;
@@ -288,6 +294,16 @@ export function registerRooms(io: Server) {
       void broadcast(room);
     });
 
+    // Pass-and-play: another human seat on this same device.
+    socket.on("room:addLocal", (name: unknown) => {
+      const room = current();
+      const token = socket.data.token as string | undefined;
+      if (!room || !token || room.seats.length >= MAX_PLAYERS || running(room.game)) return;
+      if (!room.seats.some((x) => x.token === token)) return;
+      room.seats.push({ kind: "human", name: cleanName(name), token });
+      void broadcast(room);
+    });
+
     socket.on("room:addAi", () => {
       const room = current();
       if (!room || !isHost(room) || room.seats.length >= MAX_PLAYERS || running(room.game)) return;
@@ -297,9 +313,13 @@ export function registerRooms(io: Server) {
 
     socket.on("room:removeSeat", (seat: unknown) => {
       const room = current();
-      if (!room || !isHost(room) || !Number.isInteger(seat) || running(room.game)) return;
+      if (!room || !Number.isInteger(seat) || running(room.game)) return;
       const s = room.seats[seat as number];
-      if (!s || s.token === room.hostToken) return;
+      if (!s) return;
+      // Each device keeps its first seat; the host can remove anyone else, a device its own extra players.
+      const first = room.seats.find((x) => x.token && x.token === s.token);
+      if (s.kind === "human" && first === s) return;
+      if (!isHost(room) && s.token !== socket.data.token) return;
       room.seats.splice(seat as number, 1);
       void broadcast(room);
     });
@@ -354,10 +374,15 @@ export function registerRooms(io: Server) {
       void broadcast(room);
     });
 
-    socket.on("game:action", (action: unknown, ack) => {
+    socket.on("game:action", (msg: unknown, ack) => {
       const room = current();
       if (!room?.game) return reply(ack, { error: "No game running." });
-      const idx = room.gameSeats.findIndex((s) => s.kind === "human" && s.token === socket.data.token);
+      // { action, seat } (seat picks among this device's players) or a bare action.
+      const wrapped = !!msg && typeof msg === "object" && "action" in (msg as object);
+      const action = wrapped ? (msg as { action: unknown }).action : msg;
+      const want = wrapped ? (msg as { seat?: unknown }).seat : undefined;
+      const owns = (i: number) => room.gameSeats[i]?.kind === "human" && room.gameSeats[i].token === socket.data.token;
+      const idx = Number.isInteger(want) ? (owns(want as number) ? (want as number) : -1) : room.gameSeats.findIndex((_, i) => owns(i));
       if (idx < 0) return reply(ack, { error: "You're spectating this game." });
       if (!validAction(action)) return reply(ack, { error: "Bad action." });
       let err: string | null;

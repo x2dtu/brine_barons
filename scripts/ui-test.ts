@@ -154,11 +154,70 @@ async function main() {
   const over = (await page.locator(".winner-box").count()) > 0;
   check("game reached the end screen", over);
   await shot(page, "5-end");
+  await passAndPlay(browser, errors);
   check("no browser errors", errors.length === 0, errors.slice(0, 3).join(" | "));
   await browser.close();
   const failed = results.filter(([, ok]) => !ok).length;
   console.log(`${results.length - failed}/${results.length} UI checks passed (screenshots in ${OUT}/)`);
   process.exit(failed ? 1 : 0);
 }
+
+/** Two players share one browser tab: the device is handed over between turns and hands stay hidden. */
+async function passAndPlay(browser: import("playwright-core").Browser, errors: string[]) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
+  page.on("pageerror", (e) => errors.push(`pass-and-play: ${e}`));
+  await page.goto(url);
+  await page.fill("input", "Ann");
+  await page.click("text=Create a room");
+  await page.waitForSelector("text=Add player on this device");
+  check("lobby: no name box until you ask to add a player", !(await page.locator("li.add-local").count()));
+  await page.click("text=Add player on this device");
+  await page.fill("li.add-local input", "Bea");
+  await page.click("li.add-local >> text=Add");
+  await page.waitForSelector("text=📱 this device");
+  await page.click("text=Add AI captain");
+  await page.locator("label.check", { hasText: "Slow AI" }).locator("input").click();
+  await page.click("text=Set sail");
+  await page.waitForSelector("svg.board-svg");
+  const handed: string[] = [];
+  let hiddenDuringHandoff = true, shownAfter = 0, shot = false;
+  const board = boardFor("brine-reach");
+  const t0 = Date.now();
+  while (Date.now() - t0 < 120_000 && handed.length < 5) {
+    await page.waitForTimeout(250);
+    const ho = page.locator(".handoff");
+    if (await ho.count()) {
+      const name = ((await ho.locator("b").textContent()) ?? "").trim();
+      if (await page.locator(".hand").count()) hiddenDuringHandoff = false;
+      if (!shot) { await shot2(page); shot = true; }
+      await ho.locator("button").click();
+      handed.push(name);
+      await page.waitForTimeout(300);
+      if (await page.locator(".hand").count()) shownAfter++;
+      continue;
+    }
+    const prompt = (await page.locator(".prompt").textContent()) ?? "";
+    if (prompt.startsWith("Pick your")) {
+      for (const isl of Object.values(board.islands)) {
+        if (isl.kind !== "resource" || isl.skulls !== 1) continue;
+        await cell(page, isl.squares[0]).click();
+        await page.waitForTimeout(200);
+        if (!((await page.locator(".prompt").textContent()) ?? "").startsWith("Pick your")) break;
+      }
+      continue;
+    }
+    const modal = page.locator(".modal:not(.handoff) button:not([disabled])").first();
+    if (await modal.count()) { await modal.click().catch(() => {}); continue; }
+    const roll = page.locator("button", { hasText: "Roll the sailing die" });
+    if (await roll.count()) { await roll.click(); continue; }
+    const end = page.locator("button", { hasText: /^End turn$/ });
+    if (await end.count() && await end.isEnabled()) await end.click();
+  }
+  check("pass-and-play: device handed between both local players", handed.includes("Ann") && handed.includes("Bea"), handed.join(","));
+  check("pass-and-play: no hand shown while the handoff screen is up", hiddenDuringHandoff);
+  check("pass-and-play: the player's hand appears after they confirm", shownAfter > 0);
+  await page.close();
+}
+const shot2 = (page: Page) => page.screenshot({ path: `${OUT}/6-handoff.png` });
 
 main().catch((e) => { console.error(e); process.exit(1); });

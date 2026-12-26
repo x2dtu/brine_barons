@@ -8,6 +8,14 @@ import type { LobbyView } from "../../../src/server/protocol";
 
 export default function Lobby({ lobby }: { lobby: LobbyView }) {
   const [error, setError] = useState("");
+  const [localName, setLocalName] = useState("");
+  const [adding, setAdding] = useState(false);
+  const addLocal = () => {
+    if (!localName.trim()) return;
+    socket.emit("room:addLocal", localName.trim());
+    setLocalName("");
+    setAdding(false);
+  };
   const socket = getSocket();
   const { settings, isHost } = lobby;
   const link = typeof window !== "undefined" ? `${window.location.origin}/room/${lobby.code}` : "";
@@ -35,13 +43,28 @@ export default function Lobby({ lobby }: { lobby: LobbyView }) {
                 {s.name}
                 {i === lobby.you && " (you)"}
                 {s.isHost && <span className="tag">host</span>}
+                {s.yours && lobby.seats.filter((x) => x.yours).length > 1 && <span className="tag">📱 this device</span>}
                 {!s.connected && <span className="tag">offline</span>}
               </span>
-              {isHost && !s.isHost && <button className="link" onClick={() => socket.emit("room:removeSeat", i)}>remove</button>}
+              {(isHost || s.yours) && !s.isHost && i !== lobby.you && <button className="link" onClick={() => socket.emit("room:removeSeat", i)}>remove</button>}
             </li>
           ))}
+          {adding && (
+            <li className="add-local">
+              <input autoFocus value={localName} maxLength={20} placeholder="Player name" onChange={(e) => setLocalName(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") addLocal(); if (e.key === "Escape") setAdding(false); }} />
+              <button className="primary small" disabled={!localName.trim()} onClick={addLocal}>Add</button>
+              <button className="link" onClick={() => { setAdding(false); setLocalName(""); }}>cancel</button>
+            </li>
+          )}
         </ul>
-        {isHost && lobby.seats.length < MAX_PLAYERS && <button onClick={() => socket.emit("room:addAi")}>+ Add AI captain</button>}
+        {lobby.seats.length < MAX_PLAYERS && (
+          <div className="row">
+            {isHost && <button onClick={() => socket.emit("room:addAi")}>+ Add AI captain</button>}
+            {!adding && <button onClick={() => setAdding(true)}>+ Add player on this device</button>}
+          </div>
+        )}
+        <p className="muted" style={{ margin: 0, fontSize: 13 }}>Players on the same device take turns passing it around; their cards stay hidden until they confirm it's them.</p>
         <h3>Settings</h3>
         <p className="muted" style={{ margin: 0 }}>Map: {MAPS[settings.mapId]?.name}</p>
         {isHost ? (

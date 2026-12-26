@@ -227,3 +227,8 @@ code { background: #0c151b; padding: 2px 6px; border-radius: 4px; }
   .modal { padding: 14px; }
   .offer-grid { gap: 6px; font-size: .8rem; }
 }
+.handoff-back { background: rgba(5,10,14,.82); backdrop-filter: blur(6px); }
+.handoff { text-align: center; align-items: center; border-width: 3px; }
+.handoff p { margin: 0; font-size: 1.05rem; }
+.seats li.add-local { justify-content: flex-start; gap: 8px; }
+.seats li.add-local input { flex: 1; min-width: 0; }
