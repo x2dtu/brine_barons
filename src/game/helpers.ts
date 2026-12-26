@@ -1,5 +1,9 @@
 import { type Sq, neighbors, canPass } from "./board";
-import { boardFor, inStorm, shipAt, handTotal, pendingActors } from "./engine";
+import {
+  boardFor, inStorm, shipAt, handTotal, pendingActors, rulesFor, shipsOf, hasCards, buildSpots, canDig, canTrade,
+  attackProblem, portIsland, islandsOf,
+} from "./engine";
+import type { Target } from "./types";
 import type { GameView, Ship } from "./types";
 
 export interface Reach {
@@ -52,4 +56,46 @@ export function actorsOf(v: GameView): number[] {
   if (v.phase === "pick") return [v.pick.order[v.pick.idx]];
   if (v.pending) return pendingActors(v.pending);
   return [v.turn.player];
+}
+
+/**
+ * True when the active player (the viewer) has nothing useful left this turn: no moves, builds, upgrades,
+ * stash, attacks, threats, trades, digs or market swaps. Used to make "End turn" stand out.
+ */
+export function nothingLeft(v: GameView): boolean {
+  const me = v.you;
+  const T = v.turn;
+  if (v.phase !== "play" || T.player !== me || v.pending) return false;
+  const P = v.players[me];
+  const hand = P.hand;
+  if (!hand) return false;
+  const R = rulesFor(v);
+  const ships = shipsOf(v, me);
+  if (T.shipless && !T.shipless.acquired) {
+    if (!T.shipless.rolled) return false;
+    return !hasCards(hand, R.costs.ship) && hand.gold < R.shiplessGold && P.infamyCards < 1 && islandsOf(v, me).length === 0;
+  }
+  if (T.rolled === null) return false;
+  if (hand.gold >= R.stashGold) return false;
+  if (ships.length < R.maxShips && hasCards(hand, R.costs.ship) && buildSpots(v, me).length) return false;
+  const board = boardFor(v.mapId);
+  for (const s of ships) {
+    if (s.cannons < R.maxCannons && hasCards(hand, R.costs.cannon)) return false;
+    if (s.masts < R.maxMasts && hasCards(hand, R.costs.mast)) return false;
+    if (s.lives < R.maxLives && hasCards(hand, R.costs.life)) return false;
+    if (movesLeft(v, s) > 0 && reachable(v, s).size > 0) return false;
+    if (v.digs.some((_, i) => canDig(v, s, i))) return false;
+    const k = portIsland(v, s.sq);
+    if (k && board.islands[k].kind === "merchant" && !inStorm(v.storm, s.sq) && handTotal(hand) >= 2) return false;
+    const targets: Target[] = [];
+    if (k && board.islands[k].kind === "resource") targets.push({ kind: "island", key: k });
+    for (const o of v.ships) if (o.owner !== me) targets.push({ kind: "ship", id: o.id });
+    for (const t of targets) {
+      if (!attackProblem(v, me, s.id, t)) return false;
+      if (t.kind === "ship" || v.owners[t.key] != null) if (!attackProblem(v, me, s.id, t, true)) return false;
+    }
+  }
+  const cards = handTotal(hand);
+  for (let i = 0; i < v.players.length; i++) if (i !== me && canTrade(v, me, i) && (cards > 0 || v.players[i].cards > 0)) return false;
+  return true;
 }

@@ -13,7 +13,8 @@
     "e2e": "tsx scripts/e2e.ts",
     "test": "tsx scripts/test.ts",
     "typecheck": "tsc --noEmit",
-    "ui-test": "tsx scripts/ui-test.ts"
+    "ui-test": "tsx scripts/ui-test.ts",
+    "test:pass-play": "tsx scripts/pass-play-test.ts"
   },
   "dependencies": {
     "next": "^16.4.6",

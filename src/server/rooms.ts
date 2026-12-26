@@ -3,6 +3,7 @@ import { chooseAction } from "../game/ai";
 import { actingPlayers, applyAction, clampSettings, createGame, MAX_PLAYERS, MIN_PLAYERS, viewFor } from "../game/engine";
 import { BRIBE_MS, TRADE_MS } from "../game/rules";
 import { playbackMs } from "../game/pacing";
+import { nothingLeft } from "../game/helpers";
 import type { Action, GameSettings, GameState } from "../game/types";
 import type { LobbyView, RoomUpdate } from "./protocol";
 
@@ -41,6 +42,8 @@ const AI_NAMES = ["Bosun Bly", "Mad Marlow", "Salt Annie", "Captain Crag", "One-
 const PACE = { normal: 350, slow: 900, pick: 900 };
 /** A human who doesn't act on their turn in time has the AI finish that turn. */
 const AFK_MS = 60_000;
+/** Turn timer once the player has nothing left to do (capped, never longer than what was left). */
+const IDLE_END_MS = 10_000;
 const ROOM_TTL_MS = 60 * 60 * 1000;
 const MAX_ROOMS = 300;
 const MAX_ROOMS_PER_CONNECTION = 5;
@@ -192,7 +195,10 @@ export function registerRooms(io: Server) {
     const negotiation = timeoutAction(g, humans[0]);
     // Passing a shared device around takes a moment, so those seats get extra time.
     const shared = room.gameSeats.filter((x) => x.token && x.token === room.gameSeats[humans[0]]?.token).length > 1;
-    const ms = (negotiation ? (pend!.kind.startsWith("bribe") ? BRIBE_MS : TRADE_MS) : AFK_MS) + (shared ? 15_000 : 0);
+    let ms = (negotiation ? (pend!.kind.startsWith("bribe") ? BRIBE_MS : TRADE_MS) : AFK_MS) + (shared ? 15_000 : 0);
+    // Nothing left to do this turn: don't keep everyone waiting the full minute.
+    const idle = !negotiation && !pend && nothingLeft(viewFor(g, humans[0]));
+    if (idle) ms = Math.min(ms, IDLE_END_MS);
     room.deadline = Date.now() + playback + ms;
     room.deadlineSeat = humans[0];
     room.waitTimer = setTimeout(() => {
@@ -205,6 +211,7 @@ export function registerRooms(io: Server) {
         const t = timeoutAction(g, human);
         if (t) act(room, g, human, t, "timeout");
         else if (g.phase === "pick" || g.pending) act(room, g, human, chooseAction(viewFor(g, human)), "AFK");
+        else if (nothingLeft(viewFor(g, human))) act(room, g, human, { type: "endTurn" }, "idle end");
         else room.autoTurn.set(human, g.turnCount); // the AI finishes this turn
       }
       void broadcast(room);
@@ -405,4 +412,7 @@ export function registerRooms(io: Server) {
       if (room) void broadcast(room, false);
     });
   });
+
+  // For test harnesses (scripts that build positions by hand). Not reachable over the network.
+  return { rooms, broadcast: (code: string) => { const r = rooms.get(code); if (r) void broadcast(r); } };
 }

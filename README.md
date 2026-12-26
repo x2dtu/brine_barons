@@ -31,6 +31,7 @@ npm run simulate 2000                        # AI-only games: illegal states, st
 npx next build && PORT=3002 npm start        # in the background
 npm run e2e -- http://127.0.0.1:3002         # 3 socket clients + 1 AI play a full game; checks for hidden-info leaks
 npm run ui-test -- http://127.0.0.1:3002     # plays a short game in Chrome through the real UI (screenshots in ui-test-output/)
+npm run test:pass-play                       # pass-and-play table trades with hand-built positions (own server on :3011)
 ```
 
 ## Project layout

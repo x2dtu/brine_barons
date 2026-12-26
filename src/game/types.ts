@@ -107,6 +107,8 @@ export interface CardMove {
 /** What to animate for a log entry. */
 export interface Fx {
   moves?: CardMove[];
+  /** A trade, threat or bribe was settled (success or not), for the result popup. */
+  deal?: { kind: "trade" | "threat" | "bribe"; ok: boolean; title: string };
   /** Harbor Embargo: the named resource. */
   embargo?: Res;
   /** A ship sailed along this path (from its previous square). */

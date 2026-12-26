@@ -12,7 +12,16 @@ export function Spotlight({ v, e }: { v: GameView; e: LogEntry | null }) {
   const who = e.who !== undefined ? v.players[e.who] : null;
   const color = who?.color ?? "#e8b04a";
   let body: React.ReactNode = null;
-  if (fx.embargo) {
+  if (fx.deal) {
+    const icon = fx.deal.ok ? { trade: "🤝", threat: "💰", bribe: "🤝" }[fx.deal.kind] : { trade: "❌", threat: "😤", bribe: "⚔️" }[fx.deal.kind];
+    body = (
+      <div className={`spot-deal ${fx.deal.ok ? "ok" : "no"}`}>
+        <span className="big">{icon}</span>
+        <span className="deal-title">{fx.deal.title}</span>
+        <span className="deal-text">{e.text}</span>
+      </div>
+    );
+  } else if (fx.embargo) {
     body = (
       <div className="spot-embargo">
         <span className="who" style={{ color }}>{who?.name ?? v.players[v.turn.player].name}</span>

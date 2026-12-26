@@ -11,8 +11,9 @@ export function entryMs(e: LogEntry, slow: boolean): number {
   if (fx?.embargo) return 1900 * k;
   if (fx?.moves?.length && !fx.card && !fx.battle) {
     const n = fx.moves.reduce((t, m) => t + Math.min(m.n, 8), 0);
-    return (600 + 170 * n + 250 * (fx.moves.length - 1)) * k;
+    return Math.max(fx.deal ? 1700 : 0, 600 + 170 * n + 250 * (fx.moves.length - 1)) * k;
   }
+  if (fx?.deal) return 1500 * k;
   if (fx?.draw) return (550 + 200 * Math.min(fx.draw.n, 6)) * k;
   if (fx?.infamy) return 1100 * k;
   if (fx?.path) return 250 + SAIL_STEP_MS * (fx.path.length - 1);

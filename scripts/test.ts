@@ -6,6 +6,7 @@ import { portEntries, label } from "../src/game/board";
 import { buildDeck, TREASURE } from "../src/game/treasure";
 import { emptyHand, type Hand } from "../src/game/types";
 import { nextRandom } from "../src/game/rng";
+import { nothingLeft } from "../src/game/helpers";
 
 const tests: [string, () => void][] = [];
 const test = (name: string, fn: () => void) => tests.push([name, fn]);
@@ -298,6 +299,19 @@ test("card moves are recorded for trades and markets", () => {
   sb.act(0, { type: "merchant", ship: a.id, give: ["wood", "wood"], get: "gold" });
   const m = sb.s.log.at(-1)!.fx!.moves!;
   assert.deepEqual(m.map((x) => [x.from, x.to, x.cards]), [[{ seat: 0 }, { market: "m" }, ["wood", "wood"]], [{ market: "m" }, { seat: 0 }, ["gold"]]]);
+});
+
+test("nothing left to do: only once moves, builds, fights, trades and digs are used up", () => {
+  const sb = new Sandbox();
+  const a = sb.ship(0, "J10"); // open sea, nobody near
+  sb.ship(1, "A1");
+  assert.equal(nothingLeft(sb.view(0)), false); // hasn't rolled
+  sb.roll(2);
+  assert.equal(nothingLeft(sb.view(0)), false); // can still sail
+  sb.sail(0, a, "J11", "J12");
+  assert.equal(nothingLeft(sb.view(0)), true);
+  sb.hand(0, { wood: 1, rum: 2 });
+  assert.equal(nothingLeft(sb.view(0)), false); // can buy a mast
 });
 
 test("market: 2 cards for 1 of your choice", () => {

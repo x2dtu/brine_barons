@@ -64,7 +64,7 @@ async function main() {
     await phone.close();
   }
   const board = boardFor("brine-reach");
-  let inspected = false;
+  let inspected = false, pulsed = false;
   let picked = false, rolled = false, sailed = false, modals = 0, turns = 0, spotlights = 0, feed = false;
   const deadline = Date.now() + 8 * 60_000;
   const heights = new Set<string>();
@@ -138,7 +138,18 @@ async function main() {
               sailed = true;
               // The ship panel must stay on screen through the playback of our own move (no flicker).
               let gaps = 0;
-              for (let k = 0; k < 30; k++) { if (!(await page.locator(".ship-panel").count())) gaps++; await page.waitForTimeout(30); }
+              let doubled = 0;
+              for (let k = 0; k < 30; k++) {
+                if (!(await page.locator(".ship-panel").count())) gaps++;
+                if ((await page.locator(".ship-panel", { hasText: "Your ship" }).count()) > 1) doubled++;
+                // Tapping our own ship mid-playback must not open the read-only view.
+                if (k === 3 && (await page.locator(".prompt.playing").count())) {
+                  const at = await page.evaluate(() => [...document.querySelectorAll("svg.board-svg > rect[style]")].findIndex((r) => r.querySelector("title")?.textContent?.includes("Tester's ship")));
+                  if (at >= 0) await cell(page, at).click().catch(() => {});
+                }
+                await page.waitForTimeout(30);
+              }
+              check("never two panels for our own ship on our turn", doubled === 0, `${doubled} samples`);
               check("ship panel stays up while our own move plays back", gaps === 0, `missing in ${gaps}/30 samples`);
             }
           }
@@ -158,6 +169,35 @@ async function main() {
           await panel.locator(".close-x").click().catch(() => {});
         }
       }
+      // Use up this turn's moves so "nothing left to do" can happen.
+      if (sailed && !pulsed) {
+        for (let hop = 0; hop < 8; hop++) {
+          if (await page.locator(".prompt.playing").count()) { await page.waitForTimeout(250); continue; }
+          if (!(await page.locator("svg.board-svg rect.mark").count())) {
+            const at = await page.evaluate(() => [...document.querySelectorAll("svg.board-svg > rect[style]")].findIndex((r) => r.querySelector("title")?.textContent?.includes("Tester's ship")));
+            if (at < 0) break;
+            await cell(page, at).click();
+            await page.waitForTimeout(250);
+            if (!(await page.locator("svg.board-svg rect.mark").count())) break;
+          }
+          const b = await page.locator("svg.board-svg rect.mark").last().boundingBox();
+          if (!b) break;
+          await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+          await page.waitForTimeout(400);
+          const toll = page.locator(".modal", { hasText: "Storm toll" });
+          if (await toll.count()) { await toll.locator("button", { hasText: "Cancel" }).click(); break; }
+        }
+        for (let w = 0; w < 20 && (await page.locator(".prompt.playing").count()); w++) await page.waitForTimeout(200);
+      }
+      if (await page.locator("button.end-pulse").count()) {
+        if (!pulsed) {
+          await page.locator(".side").screenshot({ path: `${OUT}/3d-end-pulse.png` });
+          await page.waitForTimeout(700);
+          const secs = Number(/(\d+)s/.exec((await page.locator(".prompt .timer").textContent().catch(() => "")) ?? "")?.[1] ?? 99);
+          check("turn timer drops to 10s or less once nothing is left", secs <= 10, `${secs}s`);
+        }
+        pulsed = true;
+      }
       await end.click();
       turns++;
       await page.waitForTimeout(300);
@@ -169,6 +209,8 @@ async function main() {
   check("rolled the sailing die", rolled);
   check("selected a ship and sailed by clicking the map", sailed);
   check("played several turns", turns >= 2, `turns=${turns}`);
+  // Whether a turn ends with nothing left to do depends on the dice, so this is informational only.
+  console.log(`  · End turn pulse ${pulsed ? "seen" : "not seen this run"}`);
   check("event spotlight pops up over the board", spotlights > 0);
   const hs = new Set([...heights].map((x) => x.slice(1)));
   check("prompt bar keeps one height with and without the Skip button", hs.size === 1, [...heights].join(" "));

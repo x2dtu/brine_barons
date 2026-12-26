@@ -6,7 +6,7 @@ import {
   boardFor, rulesFor, buildSpots, canDig, canTrade, attackProblem, portIsland, shipAt, inStorm, shipsOf, islandsOf,
   hasCards, handTotal, fmtHand, targetName, winChance, pendingResponder, pendingActors,
 } from "../../../src/game/engine";
-import { reachable, movesLeft, actorsOf } from "../../../src/game/helpers";
+import { reachable, movesLeft, actorsOf, nothingLeft } from "../../../src/game/helpers";
 import { TREASURE_BY_ID } from "../../../src/game/treasure";
 import { RESOURCES, emptyHand, type Action, type GameView, type Hand, type Res, type Ship, type Target } from "../../../src/game/types";
 import type { RoomUpdate } from "../../../src/server/protocol";
@@ -43,10 +43,18 @@ function useMedia(query: string): boolean {
 export default function Game({ update }: { update: RoomUpdate }) {
   const pub = update.game!;
   const local = update.local;
-  const actor = local ? actorsOf(pub).find((p) => local.seats.includes(p)) ?? null : null;
+  // The local player the game waits on. A table trade's proposer can pick a deal any time, so once no other local
+  // player still has to answer, the device goes back to them to watch the answers come in.
+  const tableFrom = pub.pending?.kind === "tableTrade" ? pub.pending.from : null;
+  const actor = local
+    ? actorsOf(pub).find((p) => local.seats.includes(p)) ?? (tableFrom !== null && local.seats.includes(tableFrom) ? tableFrom : null)
+    : null;
+  // Who has the device right now. It stays with them while other devices or AIs play, so answering their trade
+  // doesn't ask to pass the device to the person already holding it.
   const [holder, setHolder] = useState<number | null>(null);
-  useEffect(() => { if (actor === null) setHolder(null); }, [actor]);
-  const v = local && actor !== null && holder === actor ? local.views[actor] : pub;
+  // While the holder waits on others during their own turn (e.g. AIs answering their trade), keep their view up.
+  const ownTurnWait = !!local && actor === null && holder !== null && pub.phase === "play" && pub.turn.player === holder;
+  const v = local && ((actor !== null && holder === actor) || ownTurnWait) ? local.views[holder!] : pub;
   const handoff = local && actor !== null && holder !== actor ? { seat: actor, ok: () => setHolder(actor) } : null;
   return <Table update={update} v={v} handoff={handoff} />;
 }
@@ -103,9 +111,16 @@ function Table({ update, v, handoff }: { update: RoomUpdate; v: GameView; handof
   const logRef = useRef<HTMLDivElement>(null);
   useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [v.log.length]);
 
+  const phone = useMedia("(max-width: 700px)");
+  /** On phones the controls sit below the map: bring the map back into view to watch what happens. */
+  const showBoard = () => {
+    if (!phone) return;
+    document.querySelector(".board-col")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
   const send = async (a: Action) => {
     const res = await emitAck("game:action", { action: a, seat: me >= 0 ? me : undefined });
     setError(res.error ?? "");
+    if (!res.error && !["build", "stash", "cancel", "sail", "placeShip"].includes(a.type)) showBoard();
     return !res.error;
   };
 
@@ -137,6 +152,9 @@ function Table({ update, v, handoff }: { update: RoomUpdate; v: GameView; handof
   useEffect(() => { if (!liveTurn) { setPlacing(false); setMarket(null); } }, [liveTurn]);
   const inspected = inspect !== null ? d.ships.find((x) => x.id === inspect) ?? null : null;
   useEffect(() => { if (inspect !== null && !v.ships.some((x) => x.id === inspect)) setInspect(null); }, [v.ships, inspect]);
+  // On your turn, your own ships use the full ship panel; close any read-only view of one.
+  const ownInspected = !!inspected && inspected.owner === me && liveTurn;
+  useEffect(() => { if (ownInspected) setInspect(null); }, [ownInspected]);
   const reach = useMemo(() => (myTurn && ship ? reachable(v, ship) : new Map()), [v, ship, myTurn]);
 
   // Treasure choices that need a square.
@@ -168,7 +186,8 @@ function Table({ update, v, handoff }: { update: RoomUpdate; v: GameView; handof
     setError("");
     // Looking at ships works any time: enemies always, your own when you can't act with them right now.
     const tapped = d.ships.find((x) => x.sq === q);
-    const canCommand = tapped && tapped.owner === me && myTurn && !placing && !(tre && squareChoice);
+    // (On your turn your own ships are always commanded, never just inspected, even mid-playback.)
+    const canCommand = tapped && tapped.owner === me && liveTurn && !placing && !(tre && squareChoice);
     if (tapped && !canCommand && v.phase === "play" && !(pend?.kind === "placeShip" && pend.player === me) && !(tre && squareChoice)) {
       setInspect(inspect === tapped.id ? null : tapped.id);
       return;
@@ -272,11 +291,11 @@ function Table({ update, v, handoff }: { update: RoomUpdate; v: GameView; handof
                   cost={R.costs.ship} hand={hand} active={placing}
                   art={<svg viewBox="-24 -26 48 48" className="tile-ship"><ShipArt color={v.players[me].color} lives={3} cannons={0} masts={0} /></svg>}
                   ready={myTurn && (!v.turn.shipless || v.turn.shipless.acquired) && hasCards(hand, R.costs.ship) && myShips.length < R.maxShips}
-                  onClick={() => setPlacing(!placing)} />
+                  onClick={() => { if (!placing) showBoard(); setPlacing(!placing); }} />
               </div>
             </div>
           )}
-          {inspected && <ShipPanel v={v} ship={inspected} hand={hand} send={send} readOnly onClose={() => setInspect(null)} openThreat={() => {}} openMarket={() => {}} />}
+          {inspected && !ownInspected && <ShipPanel v={v} ship={inspected} hand={hand} send={send} readOnly onClose={() => setInspect(null)} openThreat={() => {}} openMarket={() => {}} />}
           {/* Turn panels stay up during the short playback after each action (no flicker); they take input once it's done. */}
           <div className="col" style={{ gap: 10 }} inert={!myTurn}>
             {liveTurn && <TurnPanel v={v} send={send} hand={hand} />}
@@ -324,7 +343,8 @@ function Table({ update, v, handoff }: { update: RoomUpdate; v: GameView; handof
           sirenShip={sirenShip} setSirenShip={setSirenShip} />
       )}
       {v.phase === "over" && <GameOver v={v} update={update} />}
-      {handoff && v.phase !== "over" && pb.settled && (
+      {/* Turn handoffs wait for the events to finish; negotiation handoffs (answering a trade, threat or bribe) come at once. */}
+      {handoff && v.phase !== "over" && (pb.settled || ["trade", "tableTrade", "threat", "bribeWindow", "bribeOffer"].includes(v.pending?.kind ?? "")) && (
         <div className="modal-back handoff-back">
           <div className="modal handoff" style={{ borderColor: v.players[handoff.seat].color }}>
             <h2>🔁 Pass the device</h2>
@@ -387,9 +407,14 @@ function Prompt({ v, me, secs, placing, squareChoice, ship }: { v: GameView; me:
   return (
     <div className="prompt">
       <span>{text}</span>
-      {secs !== null && <span className="timer">⏳ {secs}s</span>}
+      {secs !== null && <Timer secs={secs} />}
     </div>
   );
+}
+
+/** Countdown; in the last 5 seconds it turns red and beats like a heart. */
+function Timer({ secs }: { secs: number }) {
+  return <span key={secs <= 5 ? secs : "calm"} className={`timer ${secs <= 5 ? "urgent" : ""}`}>⏳ {secs}s</span>;
 }
 
 /** A big tappable purchase tile (stash loot, build a ship). */
@@ -430,7 +455,7 @@ function TurnPanel({ v, send, hand }: { v: GameView; send: (a: Action) => Promis
               </select>
               <button disabled={!disown} onClick={() => send({ type: "acquireShip", method: "disown", island: disown })}>Abandon</button>
             </div>
-            <button onClick={() => send({ type: "endTurn" })}>End turn without a ship</button>
+            <button className={nothingLeft(v) ? "end-pulse" : ""} onClick={() => send({ type: "endTurn" })}>End turn without a ship</button>
           </div>
         )}
       </div>
@@ -446,7 +471,7 @@ function TurnPanel({ v, send, hand }: { v: GameView; send: (a: Action) => Promis
           <span className="row">Rolled <Die n={T.rolled} size={24} /> · {T.pool} shared move{T.pool === 1 ? "" : "s"} left</span>
         )}
         <span className="spacer" style={{ flex: 1 }} />
-        <button disabled={T.rolled === null} onClick={() => send({ type: "endTurn" })}>End turn</button>
+        <button className={nothingLeft(v) ? "end-pulse" : ""} title={nothingLeft(v) ? "Nothing left to do this turn" : ""} disabled={T.rolled === null} onClick={() => send({ type: "endTurn" })}>End turn</button>
       </div>
     </div>
   );
@@ -613,7 +638,7 @@ function OfferEditor({ v, editor, hand, secs, onCancel, onSend }: { v: GameView;
   return (
     <div className="modal-back">
       <div className="modal">
-        <div className="row"><h2>{title}</h2>{secs !== null && <span className="timer muted">⏳ {secs}s</span>}</div>
+        <div className="row"><h2>{title}</h2>{secs !== null && <Timer secs={secs} />}</div>
         {other >= 0 && <span className="muted">With {v.players[other].name} ({v.players[other].cards} cards in hand)</span>}
         {editor.kind === "table" && <span className="muted">Everyone you can trade with sees this and can accept, decline or counter. You pick the deal.</span>}
         {editor.kind === "bribe" && p?.kind === "bribeWindow" && p.lastOffer && <span className="muted">They turned down {fmtHand(p.lastOffer)}.</span>}
@@ -679,7 +704,7 @@ function PendingModal({ v, send, secs, openCounter, openBribe, sirenShip, setSir
   const me = v.you;
   const hand = v.players[me].hand!;
   const nm = (i: number) => v.players[i].name;
-  const timer = secs !== null ? <span className="timer muted">⏳ {secs}s</span> : null;
+  const timer = secs !== null ? <Timer secs={secs} /> : null;
   const board = boardFor(v.mapId);
   switch (p.kind) {
     case "tableTrade":

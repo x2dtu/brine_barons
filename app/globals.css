@@ -303,3 +303,30 @@ code { background: #0c151b; padding: 2px 6px; border-radius: 4px; }
 .up-card.view { cursor: default; }
 .up-count { font-size: .8rem; font-weight: 700; color: var(--muted); }
 .close-x { font-size: 1.5rem; line-height: 1; padding: 0 6px; text-decoration: none; align-self: flex-start; }
+.spot-deal { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.spot-deal .big { font-size: 2.4rem; animation: pop .5s ease-out; }
+.spot-deal .deal-title { font-size: 1.25rem; font-weight: 900; }
+.spot-deal.ok .deal-title { color: var(--good); }
+.spot-deal.no .deal-title { color: var(--red); }
+.spot-deal .deal-text { font-size: .88rem; color: #cfdbe0; }
+
+/* "nothing left to do": the End turn button calls for attention */
+@property --spin { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+button.end-pulse {
+  position: relative; font-weight: 800; color: #2a1a05; border: 2px solid transparent;
+  background: linear-gradient(#f2c35e, #e8a93a) padding-box, conic-gradient(from var(--spin), #fff3c4, #e8b04a, #ff8a3d, #e8b04a, #fff3c4) border-box;
+  animation: end-spin 2.4s linear infinite, end-glow 1.4s ease-in-out infinite;
+}
+@keyframes end-spin { to { --spin: 360deg; } }
+@keyframes end-glow { 0%, 100% { box-shadow: 0 0 0 0 rgba(232,176,74,.65); } 50% { box-shadow: 0 0 0 9px rgba(232,176,74,0), 0 0 18px rgba(255,190,90,.55); } }
+
+/* timers: last five seconds turn red and beat */
+.timer { display: inline-block; font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 700; margin-left: auto; transition: color .2s; }
+.timer.urgent { color: #ff4d4d; text-shadow: 0 0 10px rgba(255,60,60,.6); animation: heartbeat 1s ease-in-out infinite; }
+@keyframes heartbeat {
+  0% { transform: scale(1) rotate(0); }
+  12% { transform: scale(1.28) rotate(-4deg); }
+  24% { transform: scale(1) rotate(3deg); }
+  36% { transform: scale(1.18) rotate(-2deg); }
+  50%, 100% { transform: scale(1) rotate(0); }
+}

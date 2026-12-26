@@ -819,7 +819,7 @@ function applyPending(s: GameState, me: number, a: Action, p: Pending): string |
       if (me === p.from) {
         if (a.type === "cancel") {
           s.pending = null;
-          log(s, `${nm(s, me)} withdraws the offer.`, { who: me, kind: "trade" });
+          log(s, `${nm(s, me)} withdraws the offer.`, { who: me, kind: "trade", fx: { deal: { kind: "trade", ok: false, title: "Offer withdrawn" } } });
           return null;
         }
         if (a.type !== "pickTrade") return "Pick a player to trade with, or withdraw the offer.";
@@ -833,7 +833,7 @@ function applyPending(s: GameState, me: number, a: Action, p: Pending): string |
         transfer(s, a.with, me, get);
         s.pending = null;
         log(s, `Trade done: ${nm(s, me)} gives ${fmtHand(give)}, ${nm(s, a.with)} gives ${fmtHand(get)}.`, {
-          kind: "trade", fx: { moves: [moveOf(seatEnd(me), seatEnd(a.with), give), moveOf(seatEnd(a.with), seatEnd(me), get)] },
+          kind: "trade", fx: { deal: { kind: "trade", ok: true, title: "Trade done!" }, moves: [moveOf(seatEnd(me), seatEnd(a.with), give), moveOf(seatEnd(a.with), seatEnd(me), get)] },
         });
         treaty(s, me, a.with);
         return null;
@@ -860,14 +860,14 @@ function applyPending(s: GameState, me: number, a: Action, p: Pending): string |
       const other = p.waiting === p.from ? p.to : p.from;
       if (a.type === "cancel" && me === other) {
         s.pending = null;
-        log(s, `${nm(s, me)} withdraws the offer.`, { who: me, kind: "trade" });
+        log(s, `${nm(s, me)} withdraws the offer.`, { who: me, kind: "trade", fx: { deal: { kind: "trade", ok: false, title: "Offer withdrawn" } } });
         return null;
       }
       if (me !== responder) return "Waiting on a trade answer.";
       if (a.type === "respond") {
         if (a.answer === "reject") {
           s.pending = null;
-          log(s, `${nm(s, me)} turns the trade down.`, { who: me, kind: "trade" });
+          log(s, `${nm(s, me)} turns the trade down.`, { who: me, kind: "trade", fx: { deal: { kind: "trade", ok: false, title: "Trade declined" } } });
           return null;
         }
         if (!hasCards(s.players[p.from].hand, p.give) || !hasCards(s.players[p.to].hand, p.get)) return "Someone doesn't have the cards for this trade.";
@@ -875,7 +875,7 @@ function applyPending(s: GameState, me: number, a: Action, p: Pending): string |
         transfer(s, p.to, p.from, p.get);
         s.pending = null;
         log(s, `Trade done: ${nm(s, p.from)} gives ${fmtHand(p.give)}, ${nm(s, p.to)} gives ${fmtHand(p.get)}.`, {
-          kind: "trade", fx: { moves: [moveOf(seatEnd(p.from), seatEnd(p.to), p.give), moveOf(seatEnd(p.to), seatEnd(p.from), p.get)] },
+          kind: "trade", fx: { deal: { kind: "trade", ok: true, title: "Trade done!" }, moves: [moveOf(seatEnd(p.from), seatEnd(p.to), p.give), moveOf(seatEnd(p.to), seatEnd(p.from), p.get)] },
         });
         treaty(s, p.from, p.to);
         return null;
@@ -896,7 +896,7 @@ function applyPending(s: GameState, me: number, a: Action, p: Pending): string |
     case "threat": {
       if (a.type === "cancel" && me === p.from) {
         s.pending = null;
-        log(s, `${nm(s, me)} drops the threat.`, { who: me, kind: "trade" });
+        log(s, `${nm(s, me)} drops the threat.`, { who: me, kind: "trade", fx: { deal: { kind: "threat", ok: false, title: "Threat dropped" } } });
         return null;
       }
       if (me !== responder || a.type !== "respond") return "Waiting on an answer to the threat.";
@@ -904,11 +904,11 @@ function applyPending(s: GameState, me: number, a: Action, p: Pending): string |
         if (!hasCards(s.players[me].hand, p.demand)) return "You don't have what they demand.";
         transfer(s, me, p.from, p.demand);
         s.pending = null;
-        log(s, `${nm(s, me)} pays ${nm(s, p.from)} ${fmtHand(p.demand)}.`, { who: me, kind: "trade", fx: { moves: [moveOf(seatEnd(me), seatEnd(p.from), p.demand)] } });
+        log(s, `${nm(s, me)} pays ${nm(s, p.from)} ${fmtHand(p.demand)}.`, { who: me, kind: "trade", fx: { deal: { kind: "threat", ok: true, title: "Threat paid" }, moves: [moveOf(seatEnd(me), seatEnd(p.from), p.demand)] } });
         treaty(s, p.from, me);
       } else {
         s.pending = null;
-        log(s, `${nm(s, me)} refuses to pay.`, { who: me, kind: "trade" });
+        log(s, `${nm(s, me)} refuses to pay.`, { who: me, kind: "trade", fx: { deal: { kind: "threat", ok: false, title: "Threat refused" } } });
       }
       return null;
     }
@@ -934,11 +934,11 @@ function applyPending(s: GameState, me: number, a: Action, p: Pending): string |
         if (!hasCards(s.players[p.defender].hand, p.cards)) return "They no longer have those cards.";
         transfer(s, p.defender, p.attacker, p.cards);
         s.pending = null;
-        log(s, `${nm(s, me)} takes the bribe and holds fire.`, { who: me, kind: "trade", fx: { moves: [moveOf(seatEnd(p.defender), seatEnd(p.attacker), p.cards)] } });
+        log(s, `${nm(s, me)} takes the bribe and holds fire.`, { who: me, kind: "trade", fx: { deal: { kind: "bribe", ok: true, title: "Bribe accepted" }, moves: [moveOf(seatEnd(p.defender), seatEnd(p.attacker), p.cards)] } });
         treaty(s, p.attacker, p.defender);
         return null;
       }
-      log(s, `${nm(s, me)} rejects the bribe.`, { who: me, kind: "trade" });
+      log(s, `${nm(s, me)} rejects the bribe.`, { who: me, kind: "trade", fx: { deal: { kind: "bribe", ok: false, title: "Bribe rejected" } } });
       if (p.offers >= MAX_BRIBES || handTotal(s.players[p.defender].hand) === 0) {
         s.pending = null;
         resolveBattle(s, p.ship, p.target);
